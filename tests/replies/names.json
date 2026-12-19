@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "names": [
+    { "handle": "+12025550101", "name": "Made-up Person" },
+    { "handle": "someone@example.invalid", "name": "Only" },
+    { "handle": "+12025550102", "name": "Made-up Org" },
+    { "handle": "+12025550103", "name": null },
+    { "handle": "+12025550105", "name": null },
+    { "handle": "+12025550104", "name": null }
+  ]
+}

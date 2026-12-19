@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "from": "2026-12-10T00:00:00.000Z",
+  "to": "2026-12-16T23:00:00.000Z",
+  "events": [
+    {
+      "id": "first",
+      "calendarId": "calendar-1",
+      "calendar": "Work",
+      "title": "Planning",
+      "start": "2026-12-11",
+      "end": "2026-12-12",
+      "allDay": true,
+      "timeZone": null,
+      "status": "tentative",
+      "busy": false,
+      "location": null
+    },
+    {
+      "id": "second",
+      "calendarId": null,
+      "calendar": "Work",
+      "title": "Planning",
+      "start": "2026-12-12T09:00:00.000Z",
+      "end": "2026-12-12T10:30:00.000Z",
+      "allDay": false,
+      "timeZone": "Europe/Paris",
+      "status": "confirmed",
+      "busy": true,
+      "location": "Room 1"
+    }
+  ]
+}

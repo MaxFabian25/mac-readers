@@ -1,0 +1,20 @@
+[package]
+name = "mac-readers-contacts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+block2.workspace = true
+mac-readers-service.workspace = true
+objc2.workspace = true
+objc2-contacts.workspace = true
+objc2-foundation.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

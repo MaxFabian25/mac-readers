@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "conversation": 1,
+  "texts": [
+    {
+      "id": 2,
+      "sentAt": "2026-12-11T00:00:01.000Z",
+      "fromMe": true,
+      "sender": null,
+      "service": "iMessage",
+      "isRead": null,
+      "text": "Made-up text 2",
+      "textStatus": "text",
+      "truncated": false,
+      "attachments": []
+    },
+    {
+      "id": 1,
+      "sentAt": "2026-12-11T00:00:00.000Z",
+      "fromMe": false,
+      "sender": "+12025550101",
+      "service": "iMessage",
+      "isRead": false,
+      "text": "Made-up hello",
+      "textStatus": "text",
+      "truncated": false,
+      "attachments": [
+        { "name": "photo.jpg", "type": "image/jpeg" },
+        { "name": "other.heic", "type": "public.heic" }
+      ]
+    }
+  ],
+  "next": null
+}

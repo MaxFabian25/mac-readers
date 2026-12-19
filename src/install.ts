@@ -1,0 +1,234 @@
+// Builds the readers and puts them in place. Doing it again changes only what
+// differs, so a reader whose program is the same keeps running and keeps its
+// permission.
+import { Console, Effect, FileSystem, Schema } from "effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { Launchd } from "./launchd.ts";
+import { Home, labelOf, pathsIn, READERS } from "./readers.ts";
+import type { Reader } from "./readers.ts";
+
+const ROOT = `${import.meta.dir}/..`;
+/** Where `build` leaves the signed programs. */
+export const BUILT = `${ROOT}/target/mac-readers`;
+
+export class InstallFailed extends Schema.TaggedError<
+  InstallFailed,
+  { readonly brand: unique symbol }
+>()("InstallFailed", { message: Schema.String }) {}
+
+const failed = (message: string) => new InstallFailed({ message });
+
+const run = Effect.fnUntraced(function* (
+  program: string,
+  args: ReadonlyArray<string>,
+  missing: string,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const code = yield* spawner
+    .exitCode(
+      ChildProcess.make(program, args, {
+        cwd: ROOT,
+        stdout: "inherit",
+        stderr: "inherit",
+      }),
+    )
+    .pipe(Effect.mapError(() => failed(missing)));
+  if (code !== 0) {
+    return yield* failed(
+      `${program} ${args[0]} failed. Nothing was installed.`,
+    );
+  }
+});
+
+/** Compiles the command. An agent may start it in any folder, so it must not
+ * load that folder's .env or bunfig.toml. Tests compile a program of their
+ * own, which prints what it got. */
+export const compile = (to: string, program = `${ROOT}/src/main.ts`) =>
+  run(
+    process.execPath,
+    [
+      "build",
+      "--compile",
+      "--no-compile-autoload-dotenv",
+      "--no-compile-autoload-bunfig",
+      "--outfile",
+      to,
+      program,
+    ],
+    "bun did not start",
+  );
+
+/** What macOS enforces for a reader. Without "runtime", any program the user
+ * runs could start the reader with a library of its own inside, or attach a
+ * debugger to it, and so hold the reader's permission. With it, macOS lets a
+ * program ask for Calendar or Contacts only if its signature says so. */
+const signing = (reader: Reader) => [
+  "--options",
+  "runtime",
+  ...(reader === "calendar" || reader === "contacts"
+    ? ["--entitlements", `${ROOT}/crates/${reader}/Entitlements.plist`]
+    : []),
+];
+
+/** Compiles the programs from this folder and signs them. `identity` is a
+ * certificate's name in the keychain, or "-" for a signature without one. */
+export const build = Effect.fn("build")(function* (
+  readers: ReadonlyArray<Reader>,
+  identity: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  if (!(yield* fs.exists(`${ROOT}/Cargo.toml`))) {
+    return yield* failed(
+      'Installing needs the source. In the folder you downloaded, run "bun run mac-readers install".',
+    );
+  }
+  yield* fs.makeDirectory(BUILT, { recursive: true });
+  for (const reader of readers) {
+    const name = `mac-readers-${reader}`;
+    // One at a time, because Cargo would otherwise share settings between
+    // them. Then adding a reader would change the others, and macOS would
+    // forget their permissions.
+    yield* run(
+      "cargo",
+      ["build", "--locked", "--release", "-p", name],
+      "Rust is missing. Install it from https://rustup.rs and run this again.",
+    );
+    yield* fs.copyFile(`${ROOT}/target/release/${name}`, `${BUILT}/${name}`);
+    yield* run(
+      "/usr/bin/codesign",
+      [
+        "--force",
+        "--sign",
+        identity,
+        "--identifier",
+        labelOf(reader),
+        ...signing(reader),
+        `${BUILT}/${name}`,
+      ],
+      "codesign is missing",
+    );
+  }
+  yield* compile(`${BUILT}/mac-readers`);
+});
+
+const xml = (text: string) =>
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+/** The LaunchAgent: start at login, start again after a crash. */
+export const agentFile = (home: string, reader: Reader) => {
+  const paths = pathsIn(home);
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>${labelOf(reader)}</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>${xml(paths.binary(reader))}</string>
+	</array>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>30</integer>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>StandardErrorPath</key>
+	<string>${xml(paths.log(reader))}</string>
+</dict>
+</plist>
+`;
+};
+
+const sameBytes = Effect.fnUntraced(function* (one: string, other: string) {
+  const fs = yield* FileSystem.FileSystem;
+  if (!(yield* fs.exists(other))) {
+    return false;
+  }
+  return Buffer.from(yield* fs.readFile(one)).equals(yield* fs.readFile(other));
+});
+
+/** Replaces `to` in one step, so that nobody meets half a program. */
+const put = Effect.fnUntraced(function* (from: string, to: string) {
+  const fs = yield* FileSystem.FileSystem;
+  yield* fs.copyFile(from, `${to}.new`);
+  yield* fs.chmod(`${to}.new`, 0o755);
+  yield* fs.rename(`${to}.new`, to);
+});
+
+/** Puts the programs that `build` left in `built` in place and starts them. */
+export const place = Effect.fn("place")(function* (
+  readers: ReadonlyArray<Reader>,
+  built: string,
+) {
+  const home = yield* Home;
+  const paths = pathsIn(home);
+  const fs = yield* FileSystem.FileSystem;
+  const launchd = yield* Launchd;
+  for (const folder of [paths.folder, paths.bin, paths.run, paths.logs]) {
+    yield* fs.makeDirectory(folder, { recursive: true, mode: 0o700 });
+    yield* fs.chmod(folder, 0o700);
+  }
+  yield* fs.makeDirectory(paths.agents, { recursive: true });
+  for (const reader of readers) {
+    const label = labelOf(reader);
+    const program = `${built}/mac-readers-${reader}`;
+    const agent = agentFile(home, reader);
+    const loaded = yield* launchd.isLoaded(label);
+    const same =
+      (yield* sameBytes(program, paths.binary(reader))) &&
+      (yield* fs
+        .readFileString(paths.agent(reader))
+        .pipe(Effect.orElseSucceed(() => ""))) === agent;
+    if (loaded && same) {
+      yield* Console.log(`${label} is unchanged and keeps running.`);
+      continue;
+    }
+    if (loaded) {
+      yield* launchd.unload(label);
+    }
+    if (!same) {
+      yield* put(program, paths.binary(reader));
+      yield* fs.writeFileString(paths.agent(reader), agent);
+    }
+    yield* launchd.load(paths.agent(reader));
+    yield* Console.log(`${label} is installed and runs.`);
+  }
+  yield* put(`${built}/mac-readers`, paths.command);
+});
+
+/** Stops and removes `readers`, and the rest of mac-readers with the last. */
+export const uninstall = Effect.fn("uninstall")(function* (
+  readers: ReadonlyArray<Reader>,
+) {
+  const paths = pathsIn(yield* Home);
+  const fs = yield* FileSystem.FileSystem;
+  const launchd = yield* Launchd;
+  for (const reader of readers) {
+    if (yield* launchd.isLoaded(labelOf(reader))) {
+      yield* launchd.unload(labelOf(reader));
+    }
+    for (const file of [
+      paths.agent(reader),
+      paths.binary(reader),
+      paths.socket(reader),
+      paths.log(reader),
+    ]) {
+      yield* fs.remove(file, { force: true });
+    }
+    yield* Console.log(`${labelOf(reader)} is removed.`);
+  }
+  const left = yield* Effect.filter(READERS, (reader) =>
+    fs.exists(paths.agent(reader)),
+  );
+  if (left.length === 0) {
+    yield* fs.remove(paths.folder, { recursive: true, force: true });
+    yield* Console.log(
+      `${paths.folder} is removed. Three things stay until you remove them: the folder you downloaded, the entries in System Settings > Privacy & Security, and the server in your agent, for example with "claude mcp remove mac-readers" or "codex mcp remove mac-readers".`,
+    );
+  }
+});

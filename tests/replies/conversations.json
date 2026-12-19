@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "conversations": [
+    {
+      "id": 4,
+      "isGroup": true,
+      "list": "main",
+      "blocked": false,
+      "groupName": "Made-up group",
+      "participants": ["+12025550101", "1272"],
+      "service": "iMessage",
+      "lastTextAt": "2026-12-11T00:02:00.000Z",
+      "unreadCount": 2
+    },
+    {
+      "id": 1,
+      "isGroup": false,
+      "list": "main",
+      "blocked": false,
+      "groupName": null,
+      "participants": ["+12025550101"],
+      "service": "iMessage",
+      "lastTextAt": "2026-12-10T23:59:00.000Z",
+      "unreadCount": 0
+    }
+  ],
+  "next": null
+}

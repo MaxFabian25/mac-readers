@@ -1,0 +1,4 @@
+{
+  "version": 1,
+  "calendars": [{ "id": "calendar-1", "name": "Work", "account": "iCloud" }]
+}

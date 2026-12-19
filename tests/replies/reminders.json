@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "from": null,
+  "to": null,
+  "reminders": [
+    {
+      "id": "day",
+      "list": "Home",
+      "title": "day",
+      "due": "2026-12-10",
+      "allDay": true,
+      "priority": "none",
+      "notes": null
+    },
+    {
+      "id": "timed",
+      "list": "Home",
+      "title": "timed",
+      "due": "2026-12-10T09:30:00.000Z",
+      "allDay": false,
+      "priority": "medium",
+      "notes": "Bring the form"
+    },
+    {
+      "id": "undated",
+      "list": "Home",
+      "title": "undated",
+      "due": null,
+      "allDay": false,
+      "priority": "none",
+      "notes": null
+    }
+  ]
+}
