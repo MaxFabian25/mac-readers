@@ -59,7 +59,7 @@ const plantedLibrary = async () => {
   return library;
 };
 
-/** Without System Integrity Protection, macOS loads any library into any
+/** Without System Integrity Protection, macOS tries to load any library into any
  * program. Some rented machines that run checks have it switched off. */
 const isProtected = async () => {
   const status = Bun.spawn(["/usr/bin/csrutil", "status"], { stdout: "pipe" });
@@ -74,12 +74,14 @@ test("a made-up text reaches an agent through the finished programs", async () =
   fs.mkdirSync(paths().bin, { recursive: true });
   fs.copyFileSync(program, paths().binary("messages"));
   const log = `${temporary.home}/log`;
+  const tried = await isProtected();
+  if (!tried) {
+    console.log("System Integrity Protection is off: no planted library tried");
+  }
   const reader = Bun.spawn([paths().binary("messages")], {
     env: {
       HOME: temporary.home,
-      ...((await isProtected()) && {
-        DYLD_INSERT_LIBRARIES: await plantedLibrary(),
-      }),
+      ...(tried && { DYLD_INSERT_LIBRARIES: await plantedLibrary() }),
     },
     stderr: Bun.file(log),
   });

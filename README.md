@@ -98,7 +98,7 @@ Any program that runs under your own account on the Mac can ask the readers the 
   - from anyone: a code of more than eight digits, and one with small letters or without any digit
 - Apple doesn't document the Messages database. If a macOS update renames or removes something that the reader needs, the reader says so and returns nothing. If an update changes only what a value means, an answer can be wrong or empty.
 - When an update changes a reader, or when you install from another folder, the reader loses its permission, because it is signed without a paid Apple certificate. macOS then asks you again, and you add the Messages reader to the Full Disk Access list again. If you have a certificate, add `--sign "NAME"` to `install` each time, and the permission stays.
-- The tests ran on macOS 27 with Apple silicon and with made-up data. All four readers have also been tried on the real data of one such Mac. Nobody has tried them on older versions or on an Intel Mac.
+- The tests ran on macOS 26 and 27 with Apple silicon and with made-up data. All four readers have also been tried on the real data of one Mac with macOS 27. Nobody has tried them on real data on an older version, or at all on an Intel Mac.
 
 ## Contributing
 
