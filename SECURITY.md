@@ -43,7 +43,7 @@ That program can't get more than the tools return. The Messages reader holds Ful
 
 macOS ties a permission to the exact program that you allowed. If something replaces a reader's file, the new file doesn't have the permission. This is different if you install with `--sign`: macOS then gives the permission to every program that is signed with that certificate and has the reader's name, so nobody else may use the certificate.
 
-The readers are signed so that macOS doesn't load another program's code into them or let a debugger attach.
+The readers are signed so that macOS doesn't load another program's code into them or let a debugger attach. This needs System Integrity Protection, which every Mac has on unless someone switched it off. `csrutil status` shows it.
 
 A program that runs under your account can replace a reader's socket with its own. It gets no permission and none of your data that way, but your agent would take its answers for yours. mac-readers doesn't notice this.
 

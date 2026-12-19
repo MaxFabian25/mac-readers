@@ -59,6 +59,14 @@ const plantedLibrary = async () => {
   return library;
 };
 
+/** Without System Integrity Protection, macOS loads any library into any
+ * program. Some rented machines that run checks have it switched off. */
+const isProtected = async () => {
+  const status = Bun.spawn(["/usr/bin/csrutil", "status"], { stdout: "pipe" });
+  const said = await new Response(status.stdout).text();
+  return said === "System Integrity Protection status: enabled.\n";
+};
+
 test("a made-up text reaches an agent through the finished programs", async () => {
   const program = `${BUILT}/mac-readers-messages`;
   expect(fs.existsSync(program), "run `bun run check build` first").toBe(true);
@@ -69,7 +77,9 @@ test("a made-up text reaches an agent through the finished programs", async () =
   const reader = Bun.spawn([paths().binary("messages")], {
     env: {
       HOME: temporary.home,
-      DYLD_INSERT_LIBRARIES: await plantedLibrary(),
+      ...((await isProtected()) && {
+        DYLD_INSERT_LIBRARIES: await plantedLibrary(),
+      }),
     },
     stderr: Bun.file(log),
   });

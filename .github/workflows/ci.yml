@@ -30,6 +30,10 @@ jobs:
       - name: Set up the typechecker and linter
         run: bun run setup
 
+      # With it off, one test can't try to load a library into a reader.
+      - name: Say whether System Integrity Protection is on
+        run: csrutil status
+
       - name: Format, lint, test, build and look inside the programs
         run: bun run check
 
