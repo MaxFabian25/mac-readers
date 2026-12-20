@@ -6,7 +6,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 import { version } from "../package.json";
 import { doctor } from "./doctor.ts";
-import { BUILT, build, place, uninstall } from "./install.ts";
+import { build, install, uninstall } from "./install.ts";
 import { Launchd } from "./launchd.ts";
 import { Home, pathsIn, READERS } from "./readers.ts";
 import type { Reader } from "./readers.ts";
@@ -81,8 +81,7 @@ const command = Command.make("mac-readers").pipe(
         ),
       },
       ({ readers, sign }) =>
-        build(readers, sign).pipe(
-          Effect.andThen(place(readers, BUILT)),
+        install(readers, sign).pipe(
           Effect.andThen(Console.log("")),
           Effect.andThen(
             doctor().pipe(

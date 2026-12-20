@@ -1,7 +1,14 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { Effect, FileSystem, Layer } from "effect";
-import { agentFile, build, BUILT, place, uninstall } from "../src/install.ts";
+import {
+  agentFile,
+  build,
+  BUILT,
+  install,
+  place,
+  uninstall,
+} from "../src/install.ts";
 import { labelOf, READERS } from "../src/readers.ts";
 import type { Reader } from "../src/readers.ts";
 import {
@@ -68,6 +75,71 @@ describe("build", () => {
       ...readerCommands("messages"),
       `${process.execPath} build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile ${BUILT}/mac-readers ${root}/src/main.ts`,
     ]);
+  });
+});
+
+describe("install from tested", () => {
+  const head = "a".repeat(40);
+  const other = "b".repeat(40);
+  const attempt = async (
+    first: string,
+    last: string,
+    dirty = "",
+    failed = "",
+  ) => {
+    const ran: Array<string> = [];
+    let remote = first;
+    const git = fakeSpawner(
+      ran,
+      ([, verb]) => (verb === failed ? 1 : 0),
+      ([program, verb]) => {
+        if (program !== "git") return "";
+        if (verb === "rev-parse") return head + "\n";
+        if (verb === "status") return dirty;
+        if (verb === "ls-remote") {
+          const current = remote;
+          remote = last;
+          return current + "\trefs/heads/tested\n";
+        }
+        return "";
+      },
+    );
+    const { failure } = await printed(
+      install(["calendar"], "-").pipe(
+        Effect.provide(
+          Layer.merge(
+            git,
+            FileSystem.layerNoop({
+              exists: () => Effect.succeed(true),
+              makeDirectory: () => Effect.void,
+              copyFile: () => Effect.void,
+            }),
+          ),
+        ),
+      ),
+    );
+    expect(launched).toEqual([]);
+    return {
+      failure,
+      built: ran.some((call) => call.startsWith("cargo build ")),
+    };
+  };
+
+  test("stops before the build on a different commit, a local change or a failed Git command", async () => {
+    for (const result of [
+      await attempt(other, other),
+      await attempt(head, head, "?? new.ts\n"),
+      await attempt(head, head, "", "status"),
+    ]) {
+      expect(result.failure).toContain("tested");
+      expect(result.built).toBe(false);
+    }
+  });
+
+  test("builds a matching commit but does not install it if tested moves during the build", async () => {
+    const result = await attempt(head, other);
+    expect(result.built).toBe(true);
+    expect(result.failure).toContain("tested");
   });
 });
 
