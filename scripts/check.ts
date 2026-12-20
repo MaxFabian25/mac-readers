@@ -3,6 +3,8 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Console, Effect, Schema, Stdio } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { READERS } from "../src/readers.ts";
+import { affected } from "./affected.ts";
 
 const CHECKS: Readonly<Record<string, string>> = {
   "rust-format": "cargo fmt --all --check",
@@ -18,6 +20,16 @@ const CHECKS: Readonly<Record<string, string>> = {
 };
 /** Takes minutes, so it runs only when named. */
 const FAULTS = "bun --no-env-file scripts/plant-faults.ts";
+const commands: Readonly<Record<string, string>> = {
+  ...CHECKS,
+  faults: FAULTS,
+  ...Object.fromEntries(
+    READERS.map((name) => [
+      name,
+      `cargo test --locked -p mac-readers-service -p mac-readers-${name}`,
+    ]),
+  ),
+};
 
 class ChecksFailed extends Schema.TaggedError<
   ChecksFailed,
@@ -27,13 +39,19 @@ class ChecksFailed extends Schema.TaggedError<
 const program = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const asked = yield* (yield* Stdio.Stdio).args;
-  const names = asked.length === 0 ? Object.keys(CHECKS) : asked;
+  const all = Object.keys(CHECKS);
+  const names =
+    asked.length === 0
+      ? all
+      : asked.length === 1 && asked[0] === "pr"
+        ? affected(all)
+        : asked;
   const failed: Array<string> = [];
   for (const name of names) {
-    const command = name === "faults" ? FAULTS : CHECKS[name];
+    const command = commands[name];
     if (command === undefined) {
       return yield* new ChecksFailed({
-        message: `No check is called ${name}. They are ${Object.keys(CHECKS).join(", ")} and faults.`,
+        message: `Choose from ${Object.keys(commands).join(", ")}, or use pr on its own.`,
       });
     }
     yield* Console.log(`\n== ${name}: ${command}`);

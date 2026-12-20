@@ -4,38 +4,36 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+
 jobs:
   check:
     name: Check
-    runs-on: macos-latest
-    timeout-minutes: 90
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+    uses: MaxFabian25/effect-config/.github/workflows/run-tests.yml@a86c2ce24c47933a0338becf07a7312d01d502dc
+    with:
+      runs-on: macos-latest
+      timeout-minutes: 90
+      test-timeout-minutes: 90
+      bun-version: "1.4.5"
+      setup-command: bun install --frozen-lockfile && bun run setup && csrutil status
+      test-command: bun run check && bun run check faults
+      pull-request-test-command: ${{ github.run_attempt == 1 && 'bun run check pr' || '' }}
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: "1.4.5"
-
-      - name: Install locked dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Set up the typechecker and linter
-        run: bun run setup
-
-      # With it off, one test can't try to load a library into a reader.
-      - name: Say whether System Integrity Protection is on
-        run: csrutil status
-
-      - name: Format, lint, test, build and look inside the programs
-        run: bun run check
-
-      - name: Plant faults and see whether the checks notice
-        run: bun run check faults
+  main:
+    needs: check
+    if: always() && github.ref == 'refs/heads/main' && !startsWith(github.event_name, 'pull_request')
+    permissions:
+      actions: read
+      contents: write
+      issues: write
+    uses: MaxFabian25/effect-config/.github/workflows/main-status.yml@a86c2ce24c47933a0338becf07a7312d01d502dc
+    with:
+      runs-on: ubuntu-latest
+      results: ${{ toJSON(needs) }}

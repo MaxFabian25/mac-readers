@@ -117,6 +117,7 @@ const fakeLaunchd = Layer.succeed(Launchd, {
 export const fakeSpawner = (
   ran: Array<string>,
   codeOf: (words: ReadonlyArray<string>) => number = () => 0,
+  outputOf: (words: ReadonlyArray<string>) => string = () => "",
 ) =>
   Layer.succeed(
     ChildProcessSpawner.ChildProcessSpawner,
@@ -133,7 +134,7 @@ export const fakeSpawner = (
           isRunning: Effect.succeed(false),
           kill: () => Effect.void,
           stdin: Sink.drain,
-          stdout: Stream.empty,
+          stdout: Stream.make(Buffer.from(outputOf(words))),
           stderr: Stream.empty,
           all: Stream.empty,
           getInputFd: () => Sink.drain,

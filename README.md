@@ -34,12 +34,12 @@ You ask your agent: "Is anything in the way of dinner on Thursday?" It calls `re
 
 You need macOS 14 or later, [Bun](https://bun.sh) 1.4.5 or later, [Rust](https://rustup.rs) and Apple's command line tools (`xcode-select --install`). The readers are built on your own Mac, so you can read what you run.
 
-1. Download, build and start the readers. Leave out the ones you don't want:
+1. Download, build and start the readers. The installer checks with GitHub that your copy matches the `tested` branch, which advances after all the checks pass. Leave out the readers you don't want:
 
    ```bash
-   git clone https://github.com/MaxFabian25/mac-readers.git
+   git clone --branch tested https://github.com/MaxFabian25/mac-readers.git
    cd mac-readers
-   bun install --production
+   bun install --production --frozen-lockfile
    bun run mac-readers install calendar reminders contacts messages
    ```
 
@@ -56,7 +56,7 @@ You need macOS 14 or later, [Bun](https://bun.sh) 1.4.5 or later, [Rust](https:/
 
 If something doesn't work, run `~/.mac-readers/bin/mac-readers doctor`. It lets each reader try a read, and says whether that worked and what to do if it didn't. It shows none of your data.
 
-You can run `install` again at any time. A reader that hasn't changed keeps running and keeps its permission, as long as you install from the same folder. To update, run `git pull` there and then the last two commands of step 1 again.
+To update, run `git pull --ff-only` in the same folder and then repeat the last two commands of step 1. If you cloned `main`, run `git fetch origin` and `git switch tested` first. A reader that hasn't changed keeps running and keeps its permission as long as you install from the same folder.
 
 To remove everything, run `~/.mac-readers/bin/mac-readers uninstall`, or add the name of one reader to remove only that one. The folder you downloaded, the entries in System Settings and the server in your agent stay until you remove them yourself.
 

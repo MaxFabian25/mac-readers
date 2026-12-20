@@ -1,7 +1,7 @@
 // Builds the readers and puts them in place. Doing it again changes only what
 // differs, so a reader whose program is the same keeps running and keeps its
 // permission.
-import { Console, Effect, FileSystem, Schema } from "effect";
+import { Console, Effect, FileSystem, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { Launchd } from "./launchd.ts";
 import { Home, labelOf, pathsIn, READERS } from "./readers.ts";
@@ -70,18 +70,53 @@ const signing = (reader: Reader) => [
     : []),
 ];
 
-/** Compiles the programs from this folder and signs them. `identity` is a
- * certificate's name in the keychain, or "-" for a signature without one. */
-export const build = Effect.fn("build")(function* (
-  readers: ReadonlyArray<Reader>,
-  identity: string,
-) {
+const source = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   if (!(yield* fs.exists(`${ROOT}/Cargo.toml`))) {
     return yield* failed(
       'Installing needs the source. In the folder you downloaded, run "bun run mac-readers install".',
     );
   }
+});
+
+const git = (...args: Array<string>) =>
+  Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const child = yield* spawner.spawn(
+      ChildProcess.make("git", args, { cwd: ROOT, stderr: "ignore" }),
+    );
+    const text = yield* Stream.mkString(Stream.decodeText(child.stdout));
+    if ((yield* child.exitCode) !== 0) return yield* Effect.fail("Git failed");
+    return text;
+  }).pipe(
+    Effect.scoped,
+    Effect.mapError(() =>
+      failed("Git could not verify the tested branch. Nothing was installed."),
+    ),
+  );
+
+const tested = Effect.gen(function* () {
+  const ref = "refs/heads/tested";
+  const repository = "https://github.com/MaxFabian25/mac-readers.git";
+  const remote = yield* git("ls-remote", "--exit-code", repository, ref);
+  const head = (yield* git("rev-parse", "--verify", "HEAD")).trim();
+  const changes = yield* git("status", "--porcelain", "--untracked-files=all");
+  if (!head || remote !== `${head}\t${ref}\n` || changes !== "") {
+    return yield* failed(
+      "Install from a clean checkout of the tested branch on GitHub.",
+    );
+  }
+  return head;
+});
+
+/** Compiles the programs from this folder and signs them. `identity` is a
+ * certificate's name in the keychain, or "-" for a signature without one. */
+export const build = Effect.fn("build")(function* (
+  readers: ReadonlyArray<Reader>,
+  identity: string,
+) {
+  yield* source;
+  const fs = yield* FileSystem.FileSystem;
   yield* fs.makeDirectory(BUILT, { recursive: true });
   for (const reader of readers) {
     const name = `mac-readers-${reader}`;
@@ -199,6 +234,21 @@ export const place = Effect.fn("place")(function* (
     yield* Console.log(`${label} is installed and runs.`);
   }
   yield* put(`${built}/mac-readers`, paths.command);
+});
+
+export const install = Effect.fn("install")(function* (
+  readers: ReadonlyArray<Reader>,
+  identity: string,
+) {
+  yield* source;
+  const commit = yield* tested;
+  yield* build(readers, identity);
+  if ((yield* tested) !== commit) {
+    return yield* failed(
+      "The checkout changed during the build. Run install again.",
+    );
+  }
+  yield* place(readers, BUILT);
 });
 
 /** Stops and removes `readers`, and the rest of mac-readers with the last. */
