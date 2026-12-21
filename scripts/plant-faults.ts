@@ -86,6 +86,17 @@ const PLANTS: ReadonlyArray<Plant> = [
     rust("service", "read_only", CALLS),
   ),
   plant(
+    "the message-text crate lists a folder",
+    "crates/message-text/src/lib.rs",
+    "let body: String = stored(text, attributed_body)",
+    'let _ = std::path::Path::new("/").read_dir();\n    let body: String = stored(text, attributed_body)',
+    rust(
+      "service",
+      "read_only",
+      "the_message_text_crate_uses_only_the_listed_names",
+    ),
+  ),
+  plant(
     "a lookup by number doesn't ask for the numbers",
     "crates/contacts/src/contacts_kit.rs",
     "Handle::Phone(_) => CNContactPhoneNumbersKey,",
