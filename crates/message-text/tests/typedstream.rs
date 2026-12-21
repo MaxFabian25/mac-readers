@@ -2,7 +2,7 @@
 //! Mac from made-up strings (`tests/fixtures/attributed-body/make.swift`)
 //! and on broken copies of them.
 
-use mac_readers_message_text::typedstream::decode;
+use mac_readers_message_text::{Hidden, Writer, read};
 
 const ASCII: &[u8] = include_bytes!("fixtures/attributed-body/ascii.bin");
 const DANISH: &[u8] = include_bytes!("fixtures/attributed-body/danish.bin");
@@ -11,6 +11,11 @@ const ATTACHMENT: &[u8] = include_bytes!("fixtures/attributed-body/attachment.bi
 const EMPTY: &[u8] = include_bytes!("fixtures/attributed-body/empty.bin");
 const BYTES_600: &[u8] = include_bytes!("fixtures/attributed-body/bytes-600.bin");
 const BYTES_40000: &[u8] = include_bytes!("fixtures/attributed-body/bytes-40000.bin");
+
+/// What is read of a person's text whose body is only in the archive.
+fn decode(blob: &[u8]) -> Result<String, Hidden> {
+    read(None, Some(blob), Writer::Other(Some("+12025550101")))
+}
 
 /// Each fixture and the string `make.swift` archived into it.
 fn fixtures() -> Vec<(&'static str, &'static [u8], String)> {
@@ -27,8 +32,8 @@ fn fixtures() -> Vec<(&'static str, &'static [u8], String)> {
 
 #[test]
 fn every_fixture_decodes_to_the_string_that_was_archived() {
-    for (name, blob, expected) in fixtures() {
-        assert_eq!(decode(blob).as_deref(), Some(expected.as_str()), "{name}");
+    for (name, blob, archived) in fixtures() {
+        assert_eq!(decode(blob), Ok(archived.replace('\u{fffc}', "")), "{name}");
     }
 }
 
@@ -55,30 +60,27 @@ fn the_fixtures_cover_one_two_and_four_byte_lengths() {
 /// it, the text is whole. No cut panics.
 #[test]
 fn a_cut_blob_is_unreadable_until_its_text_is_whole() {
-    for (name, blob, expected) in fixtures() {
+    for (name, blob, archived) in fixtures() {
         let at = blob
-            .windows(expected.len().max(1))
-            .position(|window| window == expected.as_bytes())
-            .filter(|_| !expected.is_empty())
+            .windows(archived.len().max(1))
+            .position(|window| window == archived.as_bytes())
+            .filter(|_| !archived.is_empty())
             .map_or_else(
                 || {
                     blob.windows(3)
                         .position(|window| window == [0x84, 0x01, 0x2b])
                         .map_or(blob.len(), |at| at + 4)
                 },
-                |at| at + expected.len(),
+                |at| at + archived.len(),
             );
+        let whole = Ok(archived.replace('\u{fffc}', ""));
         for cut in 0..=blob.len() {
-            let decoded = decode(&blob[..cut]);
-            if cut < at {
-                assert_eq!(decoded, None, "{name} cut at {cut}");
+            let expected = if cut < at {
+                &Err(Hidden::Unreadable)
             } else {
-                assert_eq!(
-                    decoded.as_deref(),
-                    Some(expected.as_str()),
-                    "{name} cut at {cut}"
-                );
-            }
+                &whole
+            };
+            assert_eq!(&decode(&blob[..cut]), expected, "{name} cut at {cut}");
         }
     }
 }
@@ -114,7 +116,7 @@ fn any_other_shape_is_unreadable() {
         ("an unknown length tag", wide_tag),
         ("no C string", no_string),
     ] {
-        assert_eq!(decode(&blob), None, "{name}");
+        assert_eq!(decode(&blob), Err(Hidden::Unreadable), "{name}");
     }
 }
 

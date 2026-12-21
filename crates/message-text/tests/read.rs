@@ -81,7 +81,12 @@ fn a_text_the_user_sent_is_a_persons_only_when_everyone_it_went_to_is_one() {
         sent_to(&["+12025550101", "someone@example.invalid"]),
         Ok("Ref 4829".to_owned())
     );
-    for others in [&["+12025550101", "Example Bank"][..], &["1234"], &[]] {
+    for others in [
+        &["+12025550101", "Example Bank"][..],
+        &["Example Bank", "+12025550101"],
+        &["1234"],
+        &[],
+    ] {
         assert_eq!(sent_to(others), Err(Hidden::Code));
     }
 }

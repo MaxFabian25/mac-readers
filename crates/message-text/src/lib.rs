@@ -4,18 +4,21 @@
 //! dependencies and reaches no data of its own, so another reader of the same
 //! database can use the same rule.
 
-pub mod codes;
-pub mod typedstream;
+mod codes;
+mod typedstream;
 
 use codes::Sender;
 
 /// Messages marks each attachment's place in the body with this character.
 const ATTACHMENT_MARK: char = '\u{fffc}';
 
-/// Who wrote a text, which decides how strict the rule for codes is.
+/// Who wrote a text, which decides how strict the rule for codes is. A text
+/// between people is judged less strictly, so naming the wrong writer can show
+/// a code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Writer<'a> {
-    /// The user, to the other participants of the conversation.
+    /// The user, to the other participants of the conversation. `to` holds all
+    /// of them, because one that is no person makes the rule strict.
     User { to: &'a [String] },
     /// Someone else, with the address that Messages has for them.
     Other(Option<&'a str>),

@@ -526,6 +526,13 @@ fn codes_are_removed_by_the_senders_rule() -> TestResult {
             .from(3)
             .says("+1 123 456 789 012 345"),
     )?;
+    // To a person, and from a person in a group with a short number.
+    file.add(&Msg::new(15, 1, ns(DAY + 14)).mine().says("See you at 1430"))?;
+    file.add(
+        &Msg::new(16, 4, ns(DAY + 15))
+            .from(1)
+            .says("See you at 1430"),
+    )?;
     let mut removed = Vec::new();
     let mut kept = Vec::new();
     for conversation in 1..=5 {
@@ -545,7 +552,7 @@ fn codes_are_removed_by_the_senders_rule() -> TestResult {
     removed.sort_unstable();
     kept.sort_unstable();
     assert_eq!(removed, [1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 14]);
-    assert_eq!(kept, [5, 10, 13]);
+    assert_eq!(kept, [5, 10, 13, 15, 16]);
     Ok(())
 }
 
