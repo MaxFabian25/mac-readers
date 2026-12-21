@@ -251,6 +251,32 @@ fn the_files_that_reach_personal_data_make_only_the_listed_calls() -> TestResult
     Ok(())
 }
 
+/// Other repositories build this crate into their own readers, so the whole
+/// crate is held to one list. It works on the bytes it is given and reaches
+/// nothing else.
+const MESSAGE_TEXT: &str = "
+    Code Other Person Sender Unreadable User all and_then any as_bytes at
+    bytes chars chunk_by codes collect contains count decode ends_with
+    enumerate filter from from_le_bytes from_utf8 get holds_code
+    is_alphanumeric is_ascii is_ascii_alphanumeric is_ascii_digit
+    is_ascii_lowercase is_ascii_uppercase is_empty is_none_or is_some_and
+    is_whitespace iter len length map match_indices new next_back ok ok_or
+    or_else position replace sender_of split split_first split_once
+    strip_prefix to_lowercase to_vec trim try_from try_into unwrap_or windows
+";
+
+#[test]
+fn the_message_text_crate_uses_only_the_listed_names() -> TestResult {
+    let mut found = BTreeSet::new();
+    for (file, source) in sources()? {
+        if file.starts_with("message-text/") {
+            found.append(&mut reached(&code_of(&source)));
+        }
+    }
+    compare("message-text", &found, &listed(MESSAGE_TEXT));
+    Ok(())
+}
+
 /// Where each way out of plain Rust may appear. An empty list means nowhere.
 #[test]
 fn only_the_listed_files_leave_plain_rust() -> TestResult {
