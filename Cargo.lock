@@ -189,9 +189,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mac-readers-message-text"
+version = "0.1.0"
+
+[[package]]
 name = "mac-readers-messages"
 version = "0.1.0"
 dependencies = [
+ "mac-readers-message-text",
  "mac-readers-service",
  "rusqlite",
  "serde",

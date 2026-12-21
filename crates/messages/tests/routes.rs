@@ -12,8 +12,10 @@ use mac_readers_messages::routes::{MAX_CONVERSATIONS, MAX_TEXTS, MessageSource, 
 use mac_readers_messages::store::StoreError;
 use serde_json::Value;
 
-const ASCII_BODY: &[u8] = include_bytes!("fixtures/attributed-body/ascii.bin");
-const ATTACHMENT_BODY: &[u8] = include_bytes!("fixtures/attributed-body/attachment.bin");
+const ASCII_BODY: &[u8] =
+    include_bytes!("../../message-text/tests/fixtures/attributed-body/ascii.bin");
+const ATTACHMENT_BODY: &[u8] =
+    include_bytes!("../../message-text/tests/fixtures/attributed-body/attachment.bin");
 
 /// 2026-12-11T00:00:00Z.
 const DAY: i64 = 1_796_947_200;

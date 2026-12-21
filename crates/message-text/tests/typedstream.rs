@@ -2,7 +2,7 @@
 //! Mac from made-up strings (`tests/fixtures/attributed-body/make.swift`)
 //! and on broken copies of them.
 
-use mac_readers_messages::typedstream::decode;
+use mac_readers_message_text::typedstream::decode;
 
 const ASCII: &[u8] = include_bytes!("fixtures/attributed-body/ascii.bin");
 const DANISH: &[u8] = include_bytes!("fixtures/attributed-body/danish.bin");

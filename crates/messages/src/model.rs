@@ -1,14 +1,11 @@
 //! The conversations and texts the reader serves, and how a database row
-//! becomes one. A text's body comes from the `text` column of `message` or,
-//! when that is empty, from `attributedBody`. Codes are removed before it is
-//! cut to [`MAX_TEXT_CHARS`].
+//! becomes one. Codes are removed from a text before it is cut to
+//! [`MAX_TEXT_CHARS`].
 
+use mac_readers_message_text::{Hidden, Writer, read};
 use mac_readers_service::iso::iso_utc;
 use serde::Serialize;
 use time::OffsetDateTime;
-
-use crate::codes::{self, Sender};
-use crate::typedstream;
 
 /// The longest text served, in characters. A longer one is cut and marked
 /// `truncated`.
@@ -16,9 +13,6 @@ pub const MAX_TEXT_CHARS: usize = 4_000;
 
 /// 2001-01-01T00:00:00Z, where Messages counts its times from.
 const MESSAGES_EPOCH_NANOS: i128 = 978_307_200 * 1_000_000_000;
-
-/// Messages marks each attachment's place in the body with this character.
-const ATTACHMENT_MARK: char = '\u{fffc}';
 
 /// Which list Messages shows a conversation in, from `chat.is_filtered`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -198,53 +192,25 @@ impl RawConversation {
     }
 }
 
-/// The body before codes are removed: `None` when it cannot be read.
-fn body_of(text: Option<Vec<u8>>, body: Option<&[u8]>) -> Option<String> {
-    match (text, body) {
-        (Some(text), _) if !text.is_empty() => String::from_utf8(text)
-            .ok()
-            .or_else(|| body.and_then(typedstream::decode)),
-        (_, Some(body)) => typedstream::decode(body),
-        (_, None) => Some(String::new()),
-    }
-}
-
-/// The code rule's sender for a text: its sender for a received text, and
-/// for a sent one a person only when every other participant is a person.
-fn code_sender(from_me: bool, sender: Option<&str>, participants: &[String]) -> Sender {
-    let is_person = |address: &str| codes::sender_of(address) == Sender::Person;
-    let person = if from_me {
-        !participants.is_empty() && participants.iter().all(|address| is_person(address))
-    } else {
-        sender.is_some_and(is_person)
-    };
-    if person {
-        Sender::Person
-    } else {
-        Sender::Other
-    }
-}
-
 impl RawText {
     /// The served text, with codes removed by the rule for its sender.
     /// `participants` are the conversation's other participants.
     #[must_use]
     pub fn into_text(self, participants: &[String]) -> Text {
         let sender = if self.from_me { None } else { self.sender };
-        let rule = code_sender(self.from_me, sender.as_deref(), participants);
-        let (text, text_status, truncated) = match body_of(self.text, self.body.as_deref()) {
-            None => (None, TextStatus::Unreadable, false),
-            Some(body) => {
-                let body: String = body.chars().filter(|c| *c != ATTACHMENT_MARK).collect();
-                if codes::holds_code(&body, rule) {
-                    (None, TextStatus::CodeRemoved, false)
-                } else if body.chars().count() > MAX_TEXT_CHARS {
-                    let cut = body.chars().take(MAX_TEXT_CHARS).collect();
-                    (Some(cut), TextStatus::Text, true)
-                } else {
-                    (Some(body), TextStatus::Text, false)
-                }
+        let writer = if self.from_me {
+            Writer::User { to: participants }
+        } else {
+            Writer::Other(sender.as_deref())
+        };
+        let (text, text_status, truncated) = match read(self.text, self.body.as_deref(), writer) {
+            Err(Hidden::Unreadable) => (None, TextStatus::Unreadable, false),
+            Err(Hidden::Code) => (None, TextStatus::CodeRemoved, false),
+            Ok(body) if body.chars().count() > MAX_TEXT_CHARS => {
+                let cut = body.chars().take(MAX_TEXT_CHARS).collect();
+                (Some(cut), TextStatus::Text, true)
             }
+            Ok(body) => (Some(body), TextStatus::Text, false),
         };
         Text {
             id: self.id,

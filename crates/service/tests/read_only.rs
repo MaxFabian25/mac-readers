@@ -391,7 +391,8 @@ fn each_crate_has_only_the_listed_dependencies() -> TestResult {
     let expected = [
         "mac-readers-calendar: block2 mac-readers-service objc2 objc2-event-kit objc2-foundation serde time",
         "mac-readers-contacts: block2 mac-readers-service objc2 objc2-contacts objc2-foundation serde",
-        "mac-readers-messages: mac-readers-service rusqlite serde thiserror time",
+        "mac-readers-message-text: ",
+        "mac-readers-messages: mac-readers-message-text mac-readers-service rusqlite serde thiserror time",
         "mac-readers-reminders: block2 mac-readers-service objc2 objc2-event-kit objc2-foundation serde time",
         "mac-readers-service: rustix serde serde_json thiserror time tiny_http",
     ];

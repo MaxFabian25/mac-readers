@@ -1,7 +1,7 @@
 //! The code rule on made-up texts: what it removes, from
 //! whom, and what it lets through.
 
-use mac_readers_messages::codes::{Sender, holds_code, sender_of};
+use mac_readers_message_text::codes::{Sender, holds_code, sender_of};
 
 #[test]
 fn people_are_long_numbers_and_email_addresses() {
