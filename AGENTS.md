@@ -6,6 +6,7 @@ Four read-only readers in Rust, and a command in Effect 4 on Bun that installs t
 
 - `crates/service`: what the readers share. `socket.rs` opens the private socket, `sandbox.rs` holds every rule of the macOS sandbox and enters it, `http.rs` serves and logs.
 - `crates/calendar`, `crates/reminders`, `crates/contacts`, `crates/messages`: one reader each. `routes.rs` is a pure function from a request to a reply. One other file reaches the data: `eventkit.rs`, `contacts_kit.rs` or `store.rs`.
+- `crates/message-text`: what a text in the Messages database says, and the filter for login codes. Another repository pins this crate by commit, so it has no dependencies, and a change to a public name breaks that build at its next update.
 - `src/tools.ts`: the MCP tools. `src/client.ts` asks a reader. `src/install.ts` and `src/doctor.ts` are the commands of those names.
 - `tests/replies`: example replies that the Rust tests and the TypeScript tests both check. Change one and both sides must follow.
 

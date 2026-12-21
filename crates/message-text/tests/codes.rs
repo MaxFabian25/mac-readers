@@ -1,12 +1,27 @@
 //! The code rule on made-up texts: what it removes, from
 //! whom, and what it lets through.
 
-use mac_readers_messages::codes::{Sender, holds_code, sender_of};
+use mac_readers_message_text::{Hidden, Writer, read};
+
+const PERSON: Writer = Writer::Other(Some("+12025550101"));
+const BANK: Writer = Writer::Other(Some("Example Bank"));
+
+fn holds_code(text: &str, writer: Writer) -> bool {
+    match read(Some(text.as_bytes().to_vec()), None, writer) {
+        Ok(shown) => {
+            assert_eq!(shown, text);
+            false
+        }
+        Err(hidden) => hidden == Hidden::Code,
+    }
+}
 
 #[test]
 fn people_are_long_numbers_and_email_addresses() {
+    let digits_alone_are_enough =
+        |address| holds_code("See you at 1430", Writer::Other(Some(address)));
     for person in ["+12025550101", "12345678", "someone@example.invalid"] {
-        assert_eq!(sender_of(person), Sender::Person, "{person}");
+        assert!(!digits_alone_are_enough(person), "{person}");
     }
     for other in [
         "1234",
@@ -24,7 +39,7 @@ fn people_are_long_numbers_and_email_addresses() {
         "someone@localhost",
         "",
     ] {
-        assert_eq!(sender_of(other), Sender::Other, "{other}");
+        assert!(digits_alone_are_enough(other), "{other}");
     }
 }
 
@@ -49,7 +64,7 @@ fn short_codes_and_named_senders_lose_any_run_of_four_to_eight_digits() {
         "Kode 48291366 12,50 kr",
         "+1 123 456 789 012 345",
     ] {
-        assert!(holds_code(text, Sender::Other), "{text}");
+        assert!(holds_code(text, BANK), "{text}");
     }
     for text in [
         "Your parcel is on its way",
@@ -58,7 +73,7 @@ fn short_codes_and_named_senders_lose_any_run_of_four_to_eight_digits() {
         "+45 12 34 56 78",
         "+123 456 789 012 345",
     ] {
-        assert!(!holds_code(text, Sender::Other), "{text}");
+        assert!(!holds_code(text, BANK), "{text}");
     }
 }
 
@@ -85,8 +100,8 @@ fn codes_in_other_shapes_are_found_beside_a_code_word() {
         "482-913",
         "482\u{a0}913",
     ] {
-        for sender in [Sender::Person, Sender::Other] {
-            assert!(holds_code(text, sender), "{text}");
+        for writer in [PERSON, BANK] {
+            assert!(holds_code(text, writer), "{text}");
         }
     }
     for text in [
@@ -98,14 +113,14 @@ fn codes_in_other_shapes_are_found_beside_a_code_word() {
         "Room A7K93Q",
         "The code is for B12A",
     ] {
-        assert!(!holds_code(text, Sender::Person), "{text}");
+        assert!(!holds_code(text, PERSON), "{text}");
     }
     let link = "Sign in: https://example.invalid/t/abcdef";
-    assert!(holds_code(link, Sender::Other));
-    assert!(!holds_code(link, Sender::Person));
+    assert!(holds_code(link, BANK));
+    assert!(!holds_code(link, PERSON));
     assert!(!holds_code(
         "Your parcel: https://example.invalid/t/abcdef",
-        Sender::Other
+        BANK
     ));
 }
 
@@ -114,16 +129,16 @@ fn codes_in_other_shapes_are_found_beside_a_code_word() {
 #[test]
 fn the_documented_gaps_are_still_the_gaps() {
     for text in ["Ihre TAN: 482913", "Tu clave es 482913", "48291366"] {
-        assert!(!holds_code(text, Sender::Person), "{text}");
+        assert!(!holds_code(text, PERSON), "{text}");
     }
-    assert!(!holds_code("A7K93Q", Sender::Other));
+    assert!(!holds_code("A7K93Q", BANK));
     for text in [
         "Your code is 482913661",
         "Your code is a7k93q",
         "Your code is ABCDEF",
     ] {
-        assert!(!holds_code(text, Sender::Person), "{text}");
-        assert!(!holds_code(text, Sender::Other), "{text}");
+        assert!(!holds_code(text, PERSON), "{text}");
+        assert!(!holds_code(text, BANK), "{text}");
     }
 }
 
@@ -140,15 +155,15 @@ fn a_neighbouring_number_does_not_hide_a_split_code() {
         "Kode 11-12-26 48 29 13 66",
         "Kode 482913661 48-29",
     ] {
-        assert!(holds_code(text, Sender::Other), "{text}");
-        assert!(holds_code(text, Sender::Person), "{text}");
+        assert!(holds_code(text, BANK), "{text}");
+        assert!(holds_code(text, PERSON), "{text}");
     }
     for text in ["482 913 123,56 kr", "123 482-913", "482-913 123-456"] {
-        assert!(holds_code(text, Sender::Other), "{text}");
-        assert!(!holds_code(text, Sender::Person), "{text}");
+        assert!(holds_code(text, BANK), "{text}");
+        assert!(!holds_code(text, PERSON), "{text}");
     }
     for text in ["Ref 12  34", "Ref 12.34", "Ref 12\n34", "9 482913661 123"] {
-        assert!(!holds_code(text, Sender::Other), "{text}");
+        assert!(!holds_code(text, BANK), "{text}");
     }
 }
 
@@ -174,7 +189,7 @@ fn a_person_loses_digits_only_beside_a_code_word() {
         "MITID",
         "Koden er 482913 11-12-2026",
     ] {
-        assert!(holds_code(text, Sender::Person), "{text}");
+        assert!(holds_code(text, PERSON), "{text}");
     }
     for text in [
         "See you at 1430",
@@ -184,6 +199,6 @@ fn a_person_loses_digits_only_beside_a_code_word() {
         "The code is 482913661",
         "Encoded 1234",
     ] {
-        assert!(!holds_code(text, Sender::Person), "{text}");
+        assert!(!holds_code(text, PERSON), "{text}");
     }
 }

@@ -2,13 +2,11 @@
 //! RCS) from `~/Library/Messages/chat.db` on its own private socket, with
 //! one-time codes removed.
 
-pub mod codes;
 pub mod cursor;
 pub mod model;
 pub mod routes;
 pub mod sql;
 pub mod store;
-pub mod typedstream;
 
 /// The Messages database under the user's home folder. Opening it needs Full
 /// Disk Access, which would let the process read Mail, Safari and every other

@@ -646,24 +646,46 @@ const PLANTS: ReadonlyArray<Plant> = [
   ),
   plant(
     "a code beside the words 'sign in' gets through",
-    "crates/messages/src/codes.rs",
+    "crates/message-text/src/codes.rs",
     '    "sign in",\n',
     '    "sign  in",\n',
     rust(
-      "messages",
+      "message-text",
       "codes",
       "codes_in_other_shapes_are_found_beside_a_code_word",
     ),
   ),
   plant(
     "a code of five characters gets through",
-    "crates/messages/src/codes.rs",
+    "crates/message-text/src/codes.rs",
     "(5..=10).contains(&group.len())",
     "(6..=10).contains(&group.len())",
     rust(
-      "messages",
+      "message-text",
       "codes",
       "codes_in_other_shapes_are_found_beside_a_code_word",
+    ),
+  ),
+  plant(
+    "a code split by an attachment gets through",
+    "crates/message-text/src/lib.rs",
+    ".filter(|c| *c != ATTACHMENT_MARK)",
+    ".filter(|_| true)",
+    rust(
+      "message-text",
+      "read",
+      "a_body_comes_without_its_attachment_marks_and_is_judged_without_them",
+    ),
+  ),
+  plant(
+    "a text to a bank and a person is judged as a person's",
+    "crates/message-text/src/lib.rs",
+    "to.iter().all(",
+    "to.iter().any(",
+    rust(
+      "message-text",
+      "read",
+      "a_text_the_user_sent_is_a_persons_only_when_everyone_it_went_to_is_one",
     ),
   ),
   plant(

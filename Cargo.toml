@@ -9,6 +9,7 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+mac-readers-message-text = { path = "crates/message-text" }
 mac-readers-service = { path = "crates/service" }
 block2 = "0.6.2"
 objc2 = "0.6.5"
