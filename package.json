@@ -5,7 +5,7 @@
   "description": "Let an AI agent read Calendar, Reminders, Contacts and Messages on your Mac, without letting it change anything.",
   "license": "MIT",
   "type": "module",
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "engines": {
     "bun": ">=1.4.5"
   },
@@ -22,8 +22,8 @@
   "devDependencies": {
     "@effect/tsgo": "0.79.0",
     "@oxlint/plugins": "1.98.0",
-    "@types/bun": "1.4.5",
-    "effect-config": "github:MaxFabian25/effect-config#63dcd1cec7e0389fd7b323517c4a898d7492c295",
+    "@types/bun": "1.5.0",
+    "effect-config": "github:MaxFabian25/effect-config#fcf8a9b4adba2245faeed99ae2ca9118aa0236b6",
     "oxlint": "1.98.0",
     "oxlint-tsgolint": "7.1.2000",
     "typescript": "7.1.2"
