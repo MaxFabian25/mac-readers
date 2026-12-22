@@ -126,6 +126,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mac-readers-messages"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "mac-readers-service",
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
 name = "mac-readers-reminders"
 version = "0.1.0"
 dependencies = [

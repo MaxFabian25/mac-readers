@@ -1,21 +1,17 @@
-// Builds the Messages reader as a program of its own: bun src/build-messages.ts OUT
+// Builds the engine of the Messages reader: bun src/build-messages.ts OUT
 //
-// macOS gives this program Full Disk Access, so it must run its own code and
-// nobody else's. A normal program from `bun build --compile` holds all of Bun and
-// obeys whoever starts it: with BUN_BE_BUN it is Bun itself, and BUN_OPTIONS can
-// load any file into it. So this one holds machine code only, and the parts of
-// Bun in `REMOVE` are not in it. The same source and the same Bun give the same
-// bytes in every folder, which is how a reader keeps its permission.
+// The gate in crates/messages, which holds Full Disk Access, starts this program
+// inside the sandbox and passes on no setting and no argument. That protects the
+// user whatever is in here. This still leaves out what the engine has no use
+// for: it holds machine code only, and not the parts of Bun in `REMOVE`. The
+// same source and the same Bun give the same bytes in every folder, so the gate,
+// which names their hash, stays the same too and keeps its permission.
 import { resolve } from "node:path";
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Console, Effect, FileSystem, Schema, Stdio } from "effect";
 
-/** The first version with every option below. An older one ignores them. */
-const BUN = ">=1.5.0";
-
-/** What the reader has no use for, so nobody can use it either. `spawn` starts
- * other programs and sends Bun's crash reports. It keeps `sqlite`, `serve` and
- * `sockets` for its work, and `ffi` to call macOS. */
+/** What the reader has no use for, so nobody can use it either. It keeps
+ * `sqlite`, `serve` and `sockets` for its work. */
 const REMOVE: Array<Bun.Build.TrimFeature> = [
   // Other code, and ways to look inside.
   "interpreter",
@@ -33,6 +29,7 @@ const REMOVE: Array<Bun.Build.TrimFeature> = [
   "process-report",
   "source-maps",
   "bun-jsc",
+  "ffi",
   "mmap",
   // Other programs.
   "spawn",
@@ -119,11 +116,6 @@ const build = Effect.gen(function* () {
   const [to] = yield* (yield* Stdio.Stdio).args;
   if (to === undefined) {
     return yield* new BuildFailed({ message: "Name the file to write." });
-  }
-  if (!Bun.semver.satisfies(Bun.version, BUN)) {
-    return yield* new BuildFailed({
-      message: `The Messages reader needs Bun ${BUN}, and this is ${Bun.version}. Run "bun upgrade".`,
-    });
   }
   const program = resolve(to);
   // In a new folder and under names that never change. The program holds its own

@@ -1,17 +1,27 @@
 // The finished, signed Messages reader, with a temporary folder as its home and
-// a made-up database in it. macOS gives this program Full Disk Access, so these
-// tests ask what it really does, and not what its source says.
+// a made-up database in it: the gate, which macOS gives Full Disk Access, and the
+// engine that it starts. These tests ask what the two really do, and not what
+// their source says.
 import { beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { closed, macosLets, makeHome, Protection } from "../src/protection.ts";
-import { labelOf } from "../src/readers.ts";
+import { PINNED_BUN } from "../src/install.ts";
+import { ENGINE, labelOf } from "../src/readers.ts";
 import { chatDb, DAY, ns } from "./chat-db.ts";
 import type { ChatDb } from "./chat-db.ts";
 import { test as temporary, useTemporaryHome } from "./fakes.ts";
-import { databaseIn, PROGRAM, request, send, startReader } from "./reader.ts";
+import {
+  databaseIn,
+  ENGINE_PROGRAM,
+  output,
+  PROGRAM,
+  request,
+  send,
+  startReader,
+} from "./reader.ts";
 
 useTemporaryHome();
 
@@ -25,9 +35,17 @@ beforeEach(() => {
   file.add({ id: 1, chat: 1, date: ns(DAY), text: SECRET });
 });
 
-const output = async (...command: ReadonlyArray<string>) => {
-  const child = Bun.spawn([...command], { stdout: "pipe", stderr: "ignore" });
-  return new Response(child.stdout).text();
+/** Whether the process `pid` ends within some seconds. */
+const ends = async (pid: number) => {
+  for (let left = 100; left > 0; left--) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+    await Bun.sleep(50);
+  }
+  return false;
 };
 
 describe("the program", () => {
@@ -63,7 +81,7 @@ describe("the program", () => {
     expect(refused).toEqual([]);
   });
 
-  test("does nothing that its environment or its folder tells Bun to do", async () => {
+  test("does nothing that its environment, arguments or folder tell Bun to do", async () => {
     const planted = `${temporary.home}/planted.js`;
     const out = `${temporary.home}/out`;
     const ran = `${temporary.home}/ran`;
@@ -75,13 +93,25 @@ describe("the program", () => {
     await Bun.spawn([process.execPath, planted]).exited;
     expect(fs.existsSync(ran)).toBe(true);
     fs.rmSync(ran);
+    // Bun opens the file that `--config` names before any code of a program
+    // runs, and prints the line of it that it cannot read. Whoever opens the pipe
+    // waits, because nobody writes to it.
+    const note = `${temporary.home}/note`;
+    fs.writeFileSync(note, "A made-up private note\n");
+    for (const kind of ["toml", "json", "env"]) {
+      fs.symlinkSync(note, `${note}.${kind}`);
+    }
+    const pipe = `${temporary.home}/pipe`;
+    await Bun.spawn(["/usr/bin/mkfifo", pipe]).exited;
     const settings: ReadonlyArray<readonly [name: string, value: string]> = [
       ["BUN_BE_BUN", "1"],
       ...[
         `--preload=${planted}`,
         `--require=${planted}`,
         `--import=${planted}`,
-        `--config=${temporary.home}/bunfig.toml`,
+        ...[note, `${note}.toml`, `${note}.json`, `${note}.env`, pipe].map(
+          (file) => `--config=${file}`,
+        ),
         "--inspect=127.0.0.1:0",
         `--cpu-prof --cpu-prof-dir=${out}`,
         `--heap-prof --heap-prof-dir=${out}`,
@@ -120,7 +150,6 @@ describe("the program", () => {
     ];
     const home = (at: number) => `${temporary.home}/${at}`;
     const stray: Array<string> = [];
-    const started = { ran: 0, stopped: 0 };
     const tryOne = async (
       [name, value]: (typeof settings)[number],
       at: number,
@@ -133,17 +162,16 @@ describe("the program", () => {
       await using reader = startReader({
         home: home(at),
         env: { [name]: value },
+        command: [PROGRAM, planted],
       });
-      if (await reader.starts()) {
-        const { body } = await reader.get("/v1/texts?conversation=1");
-        expect(body.texts?.[0]?.text, name).toBe(SECRET);
-        started.ran++;
-      } else {
-        started.stopped++;
-      }
+      expect(await reader.starts(), name).toBe(true);
+      const { body } = await reader.get("/v1/texts?conversation=1");
+      expect(body.texts?.[0]?.text, name).toBe(SECRET);
       reader.child.kill();
       await reader.child.exited;
-      expect(reader.log() + reader.output(), name).not.toContain(SECRET);
+      expect(reader.output() + reader.log(), name).toBe(
+        `messages: listening on ${fs.realpathSync(home(at))}/.mac-readers/run/messages.sock\nmessages: GET /v1/texts 200\n`,
+      );
       stray.push(
         ...fs
           .readdirSync(home(at))
@@ -163,58 +191,108 @@ describe("the program", () => {
         }
       }),
     );
-    // It stops at a setting that Bun knows and this program has no part for.
-    expect(started.ran + started.stopped).toBe(settings.length);
-    expect(started.ran).toBeGreaterThan(10);
-    expect(started.stopped).toBeGreaterThan(10);
     expect(stray).toEqual([]);
     expect(fs.existsSync(ran), "planted code ran").toBe(false);
     expect(fs.existsSync(out), "something was written down").toBe(false);
   }, 60_000);
 
+  // Whoever starts a program chooses these. The engine has the five that it
+  // needs, and those that it opened itself.
+  test("hands its engine no argument, setting or open file of its own", async () => {
+    // The shell opens the file under a number that no program expects.
+    await using reader = startReader({
+      env: { MADE_UP: "yes" },
+      command: [
+        "/bin/sh",
+        "-c",
+        'exec "$0" made-up 9<"$1"',
+        PROGRAM,
+        file.path,
+      ],
+    });
+    expect(await reader.starts()).toBe(true);
+    await reader.get("/v1/health");
+    const engine = String(await reader.engine());
+    expect(
+      await output("/bin/ps", "-Eww", "-o", "command=", "-p", engine),
+    ).toBe(ENGINE);
+    const files = (pid: string) =>
+      output("/usr/sbin/lsof", "-nP", "-a", "-p", pid, "-d", "0-99", "-Fn");
+    expect(await files(String(reader.child.pid))).toContain(file.path);
+    const names = (await files(engine)).match(/(?<=^n)\/.*$/gm);
+    const home = fs.realpathSync(temporary.home);
+    expect([...new Set(names)]).toEqual([
+      "/dev/null",
+      `${home}/.mac-readers/run/messages.sock`,
+      `${home}/log`,
+    ]);
+  }, 20_000);
+
   test("does not start when macOS refuses its sandbox", async () => {
-    // macOS refuses the reader's rules when the process already has others.
-    const child = Bun.spawn(
-      [
+    // macOS refuses the engine's rules when the process already has others.
+    await using reader = startReader({
+      command: [
         "/usr/bin/sandbox-exec",
         "-p",
         "(version 1)(allow default)(deny file-write-xattr)",
         PROGRAM,
       ],
-      { env: { HOME: temporary.home }, stderr: "pipe" },
-    );
+    });
+    expect(await reader.starts()).toBe(false);
     // macOS writes a line of its own first.
-    expect(await new Response(child.stderr).text()).toContain(
-      "messages: will not start: macOS refused the sandbox: ",
+    expect(reader.log()).toMatch(
+      /^messages: will not start: macOS refused the sandbox: .*\nmessages: will not start: cannot start the engine: /m,
     );
-    expect(await child.exited).toBe(1);
+    expect(reader.child.exitCode).toBe(1);
+  }, 20_000);
+
+  // Otherwise an old engine would go on answering, or launchd would take a gate
+  // without an engine for a reader that runs.
+  test("ends as a whole, whichever of the two ends", async () => {
+    for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+      await using reader = startReader();
+      expect(await reader.starts()).toBe(true);
+      expect((await reader.get("/v1/health")).status).toBe(200);
+      const engine = await reader.engine();
+      reader.child.kill(signal);
+      expect(await ends(engine), signal).toBe(true);
+    }
+    await using reader = startReader();
+    expect(await reader.starts()).toBe(true);
+    process.kill(await reader.engine(), "SIGKILL");
+    expect(await reader.child.exited).toBe(1);
+    expect(reader.log()).toEndWith(
+      "messages: the engine ended: signal: 9 (SIGKILL)\n",
+    );
   }, 20_000);
 
   test("listens on its socket and nowhere else, also when Bun is told to open its debugger", async () => {
     await using reader = startReader();
     expect(await reader.starts()).toBe(true);
+    const engine = await reader.engine();
     const open = (...kind: ReadonlyArray<string>) =>
       output(
         "/usr/sbin/lsof",
         "-nP",
         "-a",
         "-p",
-        String(reader.child.pid),
+        `${reader.child.pid},${engine}`,
         ...kind,
       );
     expect(await open("-i"), "an internet socket").toBe("");
-    const sockets = (await open("-U")).trim().split("\n");
+    const sockets = (await open("-U")).split("\n");
     expect(sockets).toHaveLength(2);
     expect(sockets[1]).toEndWith("messages.sock");
     // Bun and Node open their debugger at this signal.
-    reader.child.kill("SIGUSR1");
+    process.kill(engine, "SIGUSR1");
     await Bun.sleep(500);
     expect(await open("-i"), "an internet socket").toBe("");
   }, 20_000);
 
-  // macOS ties Full Disk Access to these bytes. The same source must give them
-  // again, also over an older program and in another folder.
-  test("is the same again when it is built again", async () => {
+  // macOS ties Full Disk Access to the bytes of the gate, which hold the hash of
+  // the engine. So the same source must give the same engine again, also over an
+  // older one and in another folder.
+  test("has the same engine again when it is built again", async () => {
     const root = `${import.meta.dir}/..`;
     const copy = `${temporary.home}/copy`;
     fs.cpSync(`${root}/src`, `${copy}/src`, { recursive: true });
@@ -224,7 +302,7 @@ describe("the program", () => {
     for (const folder of [root, copy]) {
       const build = Bun.spawn(
         [
-          process.execPath,
+          PINNED_BUN,
           "run",
           "--no-env-file",
           `${folder}/src/build-messages.ts`,
@@ -240,7 +318,7 @@ describe("the program", () => {
           "--sign",
           "-",
           "--identifier",
-          labelOf("messages"),
+          `${labelOf("messages")}.engine`,
           "--options",
           "runtime",
           again,
@@ -248,7 +326,7 @@ describe("the program", () => {
         { stderr: "ignore" },
       ).exited;
       expect(
-        fs.readFileSync(again).equals(fs.readFileSync(PROGRAM)),
+        fs.readFileSync(again).equals(fs.readFileSync(ENGINE_PROGRAM)),
         folder,
       ).toBe(true);
     }
@@ -270,8 +348,11 @@ describe("its log", () => {
       ["GET /v1/texts/Made-up%20Person", "404"],
       ["GET /Made-up-Person?handle=x", "404"],
       ["POST /v1/texts?conversation=1", "405"],
-      ["MADEUP /v1/texts", "400"],
+      // Bun knows no such method, and cannot read the last two at all.
+      ["MADEUP /v1/texts", "405"],
+      ["CONNECT /v1/texts", "405"],
       ["GET /v1/caf\u00e9", "400"],
+      ["Hello from Made-up Person", "400"],
     ] as const) {
       const reply = await send(reader.socket, request(line));
       expect(reply, line).toStartWith(`HTTP/1.1 ${status} `);
@@ -285,6 +366,10 @@ describe("its log", () => {
       "messages: unknown request 404",
       "messages: unknown request 404",
       "messages: unknown request 405",
+      "messages: unknown request 405",
+      "messages: unknown request 405",
+      "messages: unknown request 400",
+      "messages: unknown request 400",
     ]);
     expect(reader.output()).toBe("");
   }, 20_000);
@@ -331,7 +416,9 @@ try { database.query("SELECT 1 FROM chat").all(); } catch {}`,
       shown = await linesOf(control.pid);
     }
     expect(shown).toContain("secretname");
-    expect(await linesOf(reader.child.pid)).not.toMatch(/sqlite|secretname/);
+    expect(await linesOf(await reader.engine())).not.toMatch(
+      /sqlite|secretname/,
+    );
   }, 60_000);
 });
 

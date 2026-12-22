@@ -3,8 +3,9 @@
 //! someone adds it to the list, where a reviewer sees it.
 //!
 //! The sandbox (`sandbox.rs`) and the release binaries
-//! (`scripts/check-binaries.ts`) check the same promises from the outside. The
-//! tests of the Messages reader are `tests/messages-*.test.ts`.
+//! (`scripts/check-binaries.ts`) check the same promises from the outside. Of the
+//! Messages reader only the gate is here. `tests/messages-*.test.ts` test its
+//! engine, and the two together.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -215,6 +216,7 @@ const CONTACTS: &str = "
     predicateForContactsMatchingPhoneNumber ptr
     requestAccessForEntityType_completionHandler retain setPredicate
 ";
+
 #[test]
 fn the_files_that_reach_personal_data_make_only_the_listed_calls() -> TestResult {
     let sources = sources()?;
@@ -236,6 +238,45 @@ fn the_files_that_reach_personal_data_make_only_the_listed_calls() -> TestResult
     Ok(())
 }
 
+/// The gate of the Messages reader holds Full Disk Access, so the whole of it is
+/// held to one list. Of files it touches the private folder and socket, and
+/// `Library/Messages/chat.db` is only a name to it.
+const GATE: &str = "
+    AlreadyExists AsRawFd CStr CString Child Command CommandExt
+    ConnectionRefused DATABASE_IN_HOME Database DirBuilder DirBuilderExt EPERM
+    Error ErrorKind ExitCode FAILURE FOLDER_IN_HOME FdFlags FileTypeExt HasAcl
+    InUse Io ListenError MetadataExt Needs NoFolder NotAFolder NotASocket
+    NotFound OpenToOthers OsStrExt OwnedFd Path PathBuf Permissions
+    PermissionsExt Result Stdio UnixListener UnixStream Write WrongOwner
+    and_then arg as_bytes as_os_str as_ptr as_raw as_raw_fd as_ref at bind
+    c_int c_short c_void canonicalize cast cast_mut clone code collect concat
+    connect contains create create_dir_all current_dir current_exe display
+    empty enter env eprintln! fcntl_dupfd_cloexec fcntl_setfd fd ffi file_type
+    find format! from_mode from_raw_os_error from_str_radix fs get geteuid
+    home_dir into_iter io is_dir is_socket join kind len listen
+    log_location_only mac_readers_service map map_err mode net new null
+    null_mut ok ok_or ok_or_else option_env! os other output panic parent path
+    piped posix_spawn posix_spawn_file_actions_adddup2
+    posix_spawn_file_actions_init posix_spawn_file_actions_t
+    posix_spawnattr_init posix_spawnattr_setflags posix_spawnattr_t pre_exec
+    process ptr remove_file replace rules sandbox self set_permissions socket
+    spawn start status std stdin stdout step_by success symlink_metadata take
+    then to_owned to_string to_string_lossy trim_ascii_end uid unix
+    unwrap_or_else wait with_file_name write_all
+";
+
+#[test]
+fn the_gate_of_the_messages_reader_uses_only_the_listed_names() -> TestResult {
+    let mut found = BTreeSet::new();
+    for (file, source) in sources()? {
+        if file.starts_with("messages/") {
+            found.append(&mut reached(&code_of(&source)));
+        }
+    }
+    compare("the gate", &found, &listed(GATE));
+    Ok(())
+}
+
 /// Where each way out of plain Rust may appear. An empty list means nowhere.
 #[test]
 fn only_the_listed_files_leave_plain_rust() -> TestResult {
@@ -245,23 +286,51 @@ fn only_the_listed_files_leave_plain_rust() -> TestResult {
         "contacts/src/contacts_kit.rs",
         "reminders/src/eventkit.rs",
     ];
-    let unsafe_files = [&frameworks[..], &["service/src/sandbox.rs"]].concat();
+    let unsafe_files = [
+        &frameworks[..],
+        &["messages/src/engine.rs", "service/src/sandbox.rs"],
+    ]
+    .concat();
+    let sockets = ["messages/src/socket.rs", "service/src/socket.rs"];
     let rules: [(&[&str], &[&str]); 9] = [
-        // `start` is the one way to a socket, and it enters the sandbox.
+        // `start` is the one way to a socket, and it enters the sandbox. The gate
+        // hands its socket to an engine that is in the sandbox.
         (
             &["listen"],
-            &["service/src/lib.rs", "service/src/socket.rs"],
+            &[
+                "messages/src/main.rs",
+                "messages/src/socket.rs",
+                "service/src/lib.rs",
+                "service/src/socket.rs",
+            ],
         ),
         (&["unsafe", "unsafe_code"], &unsafe_files),
         (
             &["objc2", "block2", "objc2_event_kit", "objc2_contacts"],
             &frameworks,
         ),
-        (&["extern"], &["service/src/sandbox.rs"]),
-        (&["Command"], &["service/src/socket.rs"]),
-        (&["UnixListener", "UnixStream"], &["service/src/socket.rs"]),
-        (&["fs"], &["service/src/socket.rs"]),
-        (&["net", "from_listener"], &["service/src/socket.rs"]),
+        (
+            &["extern"],
+            &["messages/src/engine.rs", "service/src/sandbox.rs"],
+        ),
+        (&["libc"], &["messages/src/engine.rs"]),
+        (
+            &["Command"],
+            &[
+                "messages/src/engine.rs",
+                "messages/src/socket.rs",
+                "service/src/socket.rs",
+            ],
+        ),
+        (
+            &["UnixListener", "UnixStream", "net", "from_listener"],
+            &[
+                "messages/src/engine.rs",
+                "messages/src/socket.rs",
+                "service/src/socket.rs",
+            ],
+        ),
+        (&["fs"], &sockets),
         (
             &[
                 "TcpListener",
@@ -281,7 +350,6 @@ fn only_the_listed_files_leave_plain_rust() -> TestResult {
                 "global_asm",
                 "no_mangle",
                 "link",
-                "libc",
                 "msg_send",
                 "dlopen",
             ],
@@ -335,6 +403,10 @@ fn the_log_lines_are_the_listed_ones() -> TestResult {
 const LOG_LINES: &[&str] = &[
     r#"calendar/src/eventkit.rs "calendar: access granted: {}", granted.as_bool("#,
     r#"contacts/src/contacts_kit.rs "contacts: access granted: {}", granted.as_bool("#,
+    r#"messages/src/engine.rs "messages: will not start: {error}""#,
+    r#"messages/src/main.rs "messages: listening on {}", path.display("#,
+    r#"messages/src/main.rs "messages: the engine ended: {ended}""#,
+    r#"messages/src/main.rs "messages: will not start: {reason}""#,
     r#"reminders/src/eventkit.rs "reminders: access granted: {}", granted.as_bool("#,
     r#"service/src/http.rs "{reader}: could not send the reply: {error}""#,
     r#"service/src/http.rs "{reader}: GET {path} {}", reply.status"#,
@@ -375,6 +447,7 @@ fn each_crate_has_only_the_listed_dependencies() -> TestResult {
     let expected = [
         "mac-readers-calendar: block2 mac-readers-service objc2 objc2-event-kit objc2-foundation serde time",
         "mac-readers-contacts: block2 mac-readers-service objc2 objc2-contacts objc2-foundation serde",
+        "mac-readers-messages: libc mac-readers-service rustix",
         "mac-readers-reminders: block2 mac-readers-service objc2 objc2-event-kit objc2-foundation serde time",
         "mac-readers-service: rustix serde serde_json thiserror time tiny_http",
     ];
@@ -389,11 +462,12 @@ fn each_crate_has_only_the_listed_dependencies() -> TestResult {
 /// macOS ends a program that asks for data without the matching sentence in
 /// its `Info.plist`, so a reader with one sentence can ask for one thing.
 #[test]
-fn each_reader_names_only_its_one_permission() -> TestResult {
+fn each_reader_names_at_most_its_one_permission() -> TestResult {
     for (reader, permission) in [
-        ("calendar", "NSCalendarsFullAccessUsageDescription"),
-        ("reminders", "NSRemindersFullAccessUsageDescription"),
-        ("contacts", "NSContactsUsageDescription"),
+        ("calendar", Some("NSCalendarsFullAccessUsageDescription")),
+        ("reminders", Some("NSRemindersFullAccessUsageDescription")),
+        ("contacts", Some("NSContactsUsageDescription")),
+        ("messages", None),
     ] {
         let plist = fs::read_to_string(crates().join(reader).join("Info.plist"))?;
         let keys: Vec<_> = plist
@@ -403,7 +477,7 @@ fn each_reader_names_only_its_one_permission() -> TestResult {
             .map(|(key, _)| key)
             .filter(|key| !key.starts_with("CFBundle"))
             .collect();
-        assert_eq!(keys, [permission], "{reader}");
+        assert_eq!(keys, permission.into_iter().collect::<Vec<_>>(), "{reader}");
         assert!(plist.contains(&format!(
             "<string>dev.maximilianfabian.mac-readers.{reader}</string>"
         )));

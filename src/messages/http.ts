@@ -38,6 +38,12 @@ export const noAccess = json(403, {
   access: "denied",
 });
 
+export const headersOf = ({ status, body }: Reply) => ({
+  ...(body !== "" && { "Content-Type": "application/json" }),
+  "Content-Length": Buffer.byteLength(body),
+  ...(status === 405 && { Allow: "GET" }),
+});
+
 /** Refuses a request whose `Host` is not this machine's loopback name, or whose
  * method is not `GET`, in that order. A browser cannot open a Unix socket, so
  * the host matters only if someone bridges the socket to a TCP port: then a web

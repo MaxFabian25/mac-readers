@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import { BUILT } from "../src/install.ts";
 import { chatDb, ns } from "./chat-db.ts";
 import { paths, test as temporary, useTemporaryHome } from "./fakes.ts";
-import { databaseIn } from "./reader.ts";
+import { databaseIn, ENGINE_PROGRAM, PROGRAM } from "./reader.ts";
 
 useTemporaryHome();
 
@@ -55,11 +55,11 @@ const isProtected = async () => {
 };
 
 test("a made-up text reaches an agent through the finished programs", async () => {
-  const program = `${BUILT}/mac-readers-messages`;
-  expect(fs.existsSync(program), "run `bun run check build` first").toBe(true);
+  expect(fs.existsSync(PROGRAM), "run `bun run check build` first").toBe(true);
   makeDatabase();
   fs.mkdirSync(paths().bin, { recursive: true });
-  fs.copyFileSync(program, paths().binary("messages"));
+  fs.copyFileSync(PROGRAM, paths().binary("messages"));
+  fs.copyFileSync(ENGINE_PROGRAM, paths().engine);
   const log = `${temporary.home}/log`;
   const tried = await isProtected();
   if (!tried) {

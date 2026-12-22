@@ -1,9 +1,11 @@
 // How the Messages reader opens the database: read-only by flag and by URI, with
-// `query_only` on, seeing the newest rows in the -wal file, and failing with a
-// reason that holds no data. Every statement it runs is listed here.
-import { constants, Database, SQLiteError } from "bun:sqlite";
+// `query_only` on and an authorizer that lets it only read, seeing the newest rows
+// in the -wal file, and failing with a reason that holds no data. Every statement
+// it runs is listed here.
+import { constants, Database } from "bun:sqlite";
 import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { Effect } from "effect";
 import * as statements from "../src/messages/sql.ts";
 import { open } from "../src/messages/store.ts";
@@ -36,13 +38,14 @@ const failsForTheSameReason = async (path: string, reason: string) => {
 };
 
 describe("the statements", () => {
-  const { SETTINGS, QUERY_ONLY, READS } = statements;
+  const { SETTINGS, QUERY_ONLY, ENCODING, READS } = statements;
 
   test("are the listed ones, and each one only reads", () => {
     expect(Object.keys(statements).sort()).toEqual([
       "ATTACHMENTS",
       "CONVERSATION",
       "CONVERSATIONS",
+      "ENCODING",
       "PARTICIPANTS",
       "PROBE",
       "QUERY_ONLY",
@@ -51,11 +54,11 @@ describe("the statements", () => {
       "TEXTS",
     ]);
     // Settings of the connection, which leave no trace in the database.
-    expect([...SETTINGS, QUERY_ONLY]).toEqual([
+    expect([...SETTINGS, QUERY_ONLY, ENCODING]).toEqual([
       "PRAGMA query_only = 1",
       "PRAGMA temp_store = MEMORY",
-      "PRAGMA busy_timeout = 2000",
       "PRAGMA query_only",
+      "PRAGMA encoding",
     ]);
     expect([...READS]).toEqual([
       statements.PROBE,
@@ -106,13 +109,13 @@ describe("the statements", () => {
       "sql.ts",
     ]);
     const store = sources.find(([name]) => name === "store.ts")?.[1] ?? "";
-    // Every way that Bun's Database has to run a statement or load code.
+    // Every way that a DatabaseSync has to run a statement or load code.
     expect(
       store.match(
-        /\.(?:run|exec|query|prepare|transaction|loadExtension|fileControl|serialize)\([^)]*\)/g,
+        /\.(?:exec|prepare|createTagStore|function|aggregate|createSession|applyChangeset|enableLoadExtension|loadExtension|deserialize|backup)\([^)]*\)/g,
       ),
-    ).toEqual([".query(statement)", ".run(setting)", ".query(statement)"]);
-    expect(store.match(/new Database\(/g)).toHaveLength(1);
+    ).toEqual([".prepare(statement)", ".exec(setting)", ".prepare(statement)"]);
+    expect(store.match(/new DatabaseSync\(/g)).toHaveLength(1);
     // The words of a request reach SQLite only as values.
     expect(store).toContain("SETTINGS.forEach((setting)");
     expect(store).toContain("READS.forEach((statement)");
@@ -123,6 +126,7 @@ describe("the statements", () => {
       "ATTACHMENTS",
       "CONVERSATION",
       "CONVERSATIONS",
+      "ENCODING",
       "PARTICIPANTS",
       "PROBE",
       "QUERY_ONLY",
@@ -132,51 +136,64 @@ describe("the statements", () => {
 });
 
 describe("the connection", () => {
-  test("has query_only on and cannot write, also with that off", async () => {
+  // Each of the three alone keeps every write out, so one that breaks is not
+  // enough. `ATTACH` writes nothing, and would open another file.
+  test("may only read, by its authorizer, by query_only and by how it opens the file", async () => {
     file.handle(1, "+12025550101");
-    /** What SQLite says when the reader's connection runs `statement`. */
-    const refusal = (connection: Database, statement: string) => {
-      try {
-        connection.run(statement);
-        return `${statement} went through`;
-      } catch (error) {
-        return error instanceof SQLiteError ? error.code : error;
-      }
-    };
-    const [setting, refusals] = await Effect.runPromise(
+    const writes = [
+      "INSERT INTO handle (id) VALUES ('+12025550102')",
+      "UPDATE handle SET id = 'x'",
+      "DELETE FROM handle",
+      "CREATE TABLE planted (x)",
+    ];
+    const others = ["PRAGMA query_only = 0", `ATTACH '${file.path}' AS other`];
+    /** What SQLite says when the reader's connection runs each statement. */
+    const refusals = (
+      connection: DatabaseSync,
+      statements: ReadonlyArray<string>,
+    ) =>
+      statements.map((statement) => {
+        try {
+          connection.exec(statement);
+          return `${statement} went through`;
+        } catch (error) {
+          return error instanceof Error ? error.message : error;
+        }
+      });
+    const said = await Effect.runPromise(
       open(file.path).pipe(
-        Effect.map((connection) => [
-          connection.query("PRAGMA query_only").all(),
-          ["1", "0"].flatMap((on) => {
-            connection.run(`PRAGMA query_only = ${on}`);
-            return [
-              "INSERT INTO handle (id) VALUES ('+12025550102')",
-              "UPDATE handle SET id = 'x'",
-              "DELETE FROM handle",
-              "CREATE TABLE planted (x)",
-            ].map((statement) => refusal(connection, statement));
-          }),
-        ]),
+        Effect.map((connection) => {
+          const byAuthorizer = refusals(connection, [...writes, ...others]);
+          connection.setAuthorizer(null);
+          const setting = connection.prepare("PRAGMA query_only").all();
+          const byQueryOnly = refusals(connection, writes);
+          connection.exec("PRAGMA query_only = 0");
+          const byOpening = refusals(connection, writes);
+          return { byAuthorizer, setting, byQueryOnly, byOpening };
+        }),
         Effect.scoped,
       ),
     );
-    expect(setting).toEqual([{ query_only: 1n }]);
-    expect(refusals).toEqual(
-      Array.from({ length: 8 }, () => "SQLITE_READONLY"),
-    );
+    const readonly = writes.map(() => "attempt to write a readonly database");
+    expect(said).toEqual({
+      byAuthorizer: [...writes, ...others].map(() => "not authorized"),
+      setting: [{ query_only: 1n }],
+      byQueryOnly: readonly,
+      byOpening: readonly,
+    });
     expect(file.writer.query("SELECT id FROM handle").all()).toEqual([
       { id: "+12025550101" },
     ]);
   });
 
   test("reads nothing when query_only did not come on", async () => {
-    using run = spyOn(Database.prototype, "run");
-    run.mockReturnValue({ changes: 0, lastInsertRowid: 0 });
+    using exec = spyOn(DatabaseSync.prototype, "exec");
+    exec.mockReturnValue(undefined);
     await failsForTheSameReason(file.path, "query_only stayed off");
   });
 
   test("is closed after each request, also after one that failed", async () => {
-    using close = spyOn(Database.prototype, "close");
+    using close = spyOn(DatabaseSync.prototype, "close");
     expect((await get(file.path, "/v1/health")).status).toBe(200);
     expect(close).toHaveBeenCalledTimes(1);
     file.writer.run("DROP TABLE handle");
@@ -247,6 +264,13 @@ describe("the database", () => {
     expect(body.error).toBe("schemaChanged");
     expect(JSON.stringify(body)).not.toContain("Made-up private name");
     await failsForTheSameReason(path, "is_blackholed");
+  });
+
+  // The reader takes the bytes of a text as they are stored. Apple stores UTF-8.
+  test("with texts in another encoding gives no data", async () => {
+    const path = `${temporary.home}/utf-16.db`;
+    chatDb(path, `PRAGMA encoding = 'UTF-16le';${SCHEMA}`);
+    await failsForTheSameReason(path, "its texts are not in UTF-8");
   });
 
   // SQLite's own words can name what is in the file. The reader gives only its

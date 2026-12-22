@@ -1,13 +1,15 @@
 // Reads the Messages database. `open` is the only place that opens it:
-// read-only by the open flag and by the URI, with `query_only` on. Each request
-// opens and closes its own connection, so no long read holds up Messages.
-import { constants, Database, SQLiteError } from "bun:sqlite";
+// read-only by the open flag and by the URI, with `query_only` on and an
+// authorizer in SQLite that allows only reading. Each request opens and closes
+// its own connection, so no long read holds up Messages.
 import { statSync } from "node:fs";
+import { constants, DatabaseSync } from "node:sqlite";
 import { Context, Effect, Schema } from "effect";
 import {
   ATTACHMENTS,
   CONVERSATION,
   CONVERSATIONS,
+  ENCODING,
   PARTICIPANTS,
   PROBE,
   QUERY_ONLY,
@@ -135,68 +137,45 @@ export class Messages extends Context.Service<
   }
 >()("mac-readers/messages/store/Messages") {}
 
-/** SQLite's own words for the kinds of error, from `sqlite3_errstr`. Its
- * message about one error can name what is in the file. */
-const KINDS: { readonly [kind: number]: string } = {
-  1: "SQL logic error",
-  3: "access permission denied",
-  4: "query aborted",
-  5: "database is locked",
-  6: "database table is locked",
-  7: "out of memory",
-  8: "attempt to write a readonly database",
-  9: "interrupted",
-  10: "disk I/O error",
-  11: "database disk image is malformed",
-  12: "unknown operation",
-  13: "database or disk is full",
-  14: "unable to open database file",
-  15: "locking protocol",
-  17: "database schema has changed",
-  18: "string or blob too big",
-  19: "constraint failed",
-  20: "datatype mismatch",
-  21: "bad parameter or other API misuse",
-  23: "authorization denied",
-  25: "column index out of range",
-  26: "file is not a database",
-};
+/** What an error from SQLite holds. `errstr` is SQLite's fixed text for the code.
+ * `message` can name what is in the file. */
+const SqliteProblem = Schema.Struct({
+  errcode: Schema.Finite,
+  errstr: Schema.String,
+  message: Schema.String,
+});
+const isSqliteProblem = Schema.is(SqliteProblem);
 
 const otherKind = () =>
   new ReadFailed({ detail: "a value of another kind than expected" });
 
 const problem = (error: unknown) => {
-  if (!(error instanceof SQLiteError)) {
+  if (!isSqliteProblem(error)) {
     return otherKind();
   }
-  return error.message.startsWith("no such ")
-    ? new SchemaChanged({ detail: error.message })
-    : new ReadFailed({
-        detail: `Error code ${error.errno}: ${KINDS[error.errno & 0xff] ?? "unknown error"}`,
-      });
+  const { errcode, errstr, message } = error;
+  return message.startsWith("no such ")
+    ? new SchemaChanged({ detail: message })
+    : new ReadFailed({ detail: `Error code ${errcode}: ${errstr}` });
 };
 
-type Value = bigint | number | boolean | null;
+type Value = bigint | number | null;
 
 /** Runs one of the statements in `sql.ts` and checks each row. */
 const rowsOf = <A>(Row: Schema.Codec<A, unknown>) => {
   const decode = Schema.decodeUnknownEffect(Schema.Array(Row), {
     onExcessProperty: "error",
   });
-  return (database: Database, statement: string, ...values: Array<Value>) =>
+  return (database: DatabaseSync, statement: string, ...values: Array<Value>) =>
     Effect.try({
-      // A time in nanoseconds is too long for a JavaScript number.
-      try: () =>
-        database
-          .query(statement)
-          .safeIntegers(true)
-          .all(...values),
+      try: () => database.prepare(statement).all(...values),
       catch: problem,
     }).pipe(Effect.flatMap((rows) => Effect.mapError(decode(rows), otherKind)));
 };
 
 const probe = rowsOf(Schema.Unknown);
 const queryOnly = rowsOf(Schema.Struct({ query_only: Integer }));
+const encodings = rowsOf(Schema.Struct({ encoding: Schema.String }));
 const conversationRows = rowsOf(ConversationRow);
 const filteredRows = rowsOf(Schema.Struct({ filtered: Integer }));
 const participantRows = rowsOf(Schema.Struct({ address: Bytes }));
@@ -213,18 +192,31 @@ const isMissing = (path: string) => {
   }
 };
 
+/** All that a statement may do. SQLite asks about each step when it prepares one,
+ * and this refuses the rest, such as a write, `ATTACH` or a setting. */
+const READING = new Set([
+  constants.SQLITE_SELECT,
+  constants.SQLITE_READ,
+  constants.SQLITE_FUNCTION,
+  constants.SQLITE_RECURSIVE,
+]);
+
 /** Opens the database at `path` until the scope ends, and prepares every
  * statement to check the schema. */
 export const open = Effect.fnUntraced(function* (path: string) {
   const database = yield* Effect.acquireRelease(
     Effect.try({
       try: () =>
-        new Database(
+        new DatabaseSync(
           // `?`, `#` and `%` in a folder name stay part of the path.
           `file:${path.split("/").map(encodeURIComponent).join("/")}?mode=ro`,
-          constants.SQLITE_OPEN_READONLY |
-            constants.SQLITE_OPEN_URI |
-            constants.SQLITE_OPEN_NOMUTEX,
+          {
+            readOnly: true,
+            // A time in nanoseconds is too long for a JavaScript number.
+            readBigInts: true,
+            // Milliseconds to wait while Messages holds a lock.
+            timeout: 2000,
+          },
         ),
       // Only the file itself is opened so far, so this is macOS's answer. What
       // fails from here on is the database's doing and no missing permission.
@@ -236,15 +228,24 @@ export const open = Effect.fnUntraced(function* (path: string) {
     (opened) => Effect.sync(() => opened.close()),
   );
   yield* Effect.try({
-    try: () => SETTINGS.forEach((setting) => database.run(setting)),
+    try: () => SETTINGS.forEach((setting) => database.exec(setting)),
     catch: problem,
   });
   const [setting] = yield* queryOnly(database, QUERY_ONLY);
   if (setting?.query_only !== 1n) {
     return yield* new ReadFailed({ detail: "query_only stayed off" });
   }
+  const [stored] = yield* encodings(database, ENCODING);
+  if (stored?.encoding !== "UTF-8") {
+    return yield* new ReadFailed({ detail: "its texts are not in UTF-8" });
+  }
   yield* Effect.try({
-    try: () => READS.forEach((statement) => database.query(statement)),
+    try: () => {
+      database.setAuthorizer((step) =>
+        READING.has(step) ? constants.SQLITE_OK : constants.SQLITE_DENY,
+      );
+      READS.forEach((statement) => database.prepare(statement));
+    },
     catch: problem,
   });
   return database;
@@ -261,12 +262,12 @@ const textOf = (bytes: Uint8Array | null) => {
   }
 };
 
-const participants = (database: Database, conversation: bigint | number) =>
+const participants = (database: DatabaseSync, conversation: bigint | number) =>
   Effect.map(participantRows(database, PARTICIPANTS, conversation), (rows) =>
     rows.flatMap(({ address }) => textOf(address) ?? []),
   );
 
-const attachments = (database: Database, text: bigint) =>
+const attachments = (database: DatabaseSync, text: bigint) =>
   Effect.map(attachmentRows(database, ATTACHMENTS, text), (rows) =>
     rows.map(({ name, mime, uti }) => ({
       name: textOf(name),
@@ -291,7 +292,7 @@ export const messagesAt = (path: string) =>
         page.after?.at ?? null,
         page.after?.id ?? null,
         page.take,
-        filtered,
+        filtered ? 1 : 0,
       );
       return yield* Effect.forEach(
         rows,

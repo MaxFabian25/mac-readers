@@ -4,12 +4,14 @@ import { expect } from "bun:test";
 import * as fs from "node:fs";
 import { connect } from "node:net";
 import { BUILT } from "../src/install.ts";
-import { pathsIn } from "../src/readers.ts";
+import { ENGINE, pathsIn } from "../src/readers.ts";
 import { readBody } from "./chat-db.ts";
 import { test as temporary } from "./fakes.ts";
 
-/** `bun run check build` makes it. */
+/** `bun run check build` makes both: the program that holds the permission, and
+ * the one that it starts. */
 export const PROGRAM = `${BUILT}/mac-readers-messages`;
+export const ENGINE_PROGRAM = `${BUILT}/${ENGINE}`;
 
 /** The made-up database of the reader in `home`. */
 export const databaseIn = (home: string) => `${home}/Library/Messages/chat.db`;
@@ -31,21 +33,29 @@ export const send = (socket: string, request: string) => {
 export const request = (line: string) =>
   `${line} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n`;
 
+/** What another program prints, such as one of macOS that looks at a reader. */
+export const output = async (...command: ReadonlyArray<string>) => {
+  const child = Bun.spawn([...command], { stdout: "pipe", stderr: "ignore" });
+  return (await new Response(child.stdout).text()).trim();
+};
+
 /** Starts the reader with `env` and nothing else in its environment. */
 export const startReader = ({
   home = temporary.home,
   env = {},
-  program = PROGRAM,
+  command = [PROGRAM],
 }: {
   home?: string;
   env?: Record<string, string>;
-  program?: string;
+  command?: Array<string>;
 } = {}) => {
-  expect(fs.existsSync(program), "run `bun run check build` first").toBe(true);
+  expect(fs.existsSync(PROGRAM), "run `bun run check build` first").toBe(true);
   const socket = pathsIn(home).socket("messages");
   const logged = `${home}/log`;
   const log = () => fs.readFileSync(logged, "utf8");
-  const child = Bun.spawn([program], {
+  // That of an earlier one would say that this one listens.
+  fs.rmSync(logged, { force: true });
+  const child = Bun.spawn(command, {
     cwd: home,
     env: { HOME: home, ...env },
     stdout: Bun.file(`${home}/output`),
@@ -56,6 +66,9 @@ export const startReader = ({
     socket,
     log,
     output: () => fs.readFileSync(`${home}/output`, "utf8"),
+    /** The process that reads. The one that was started only starts it. */
+    engine: async () =>
+      Number(await output("/usr/bin/pgrep", "-P", String(child.pid))),
     /** Whether it answers, once it does or has ended. Right after a build, the
      * first start of a program takes seconds. */
     starts: async () => {

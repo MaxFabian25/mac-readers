@@ -54,19 +54,16 @@ test("the reader is made of these files", () => {
     [
       "message-text.ts",
       "messages/answer.ts",
+      "messages/gate.ts",
       "messages/http.ts",
       "messages/instant.ts",
-      "messages/listen.ts",
       "messages/main.ts",
       "messages/model.ts",
-      "messages/native.ts",
       "messages/no-words.ts",
-      "messages/problem.ts",
       "messages/routes.ts",
-      "messages/sandbox.ts",
-      "messages/store.ts",
+      "messages/serve.ts",
       "messages/sql.ts",
-      "readers.ts",
+      "messages/store.ts",
     ].sort(),
   );
 });
@@ -74,63 +71,21 @@ test("the reader is made of these files", () => {
 test("each file reaches out of the reader only through the listed modules", () => {
   expect(listed(/(?:from|import) "([^."][^"]*)"/g)).toEqual({
     "messages/answer.ts": ["effect", "node:http"],
-    "messages/listen.ts": [
-      "effect",
-      "node:fs",
-      "node:http",
-      "node:net",
-      "node:path",
-    ],
-    "messages/main.ts": [
-      "@effect/platform-bun",
-      "effect",
-      "node:fs",
-      "node:os",
-    ],
-    "messages/native.ts": ["bun:ffi"],
-    "messages/no-words.ts": ["node:fs"],
-    "messages/problem.ts": ["effect"],
+    "messages/gate.ts": ["effect", "node:fs"],
+    "messages/main.ts": ["@effect/platform-bun", "effect"],
     "messages/routes.ts": ["effect"],
-    "messages/sandbox.ts": ["effect", "node:path"],
-    "messages/store.ts": ["bun:sqlite", "effect", "node:fs"],
-    "readers.ts": ["effect", "node:os"],
+    "messages/serve.ts": ["effect", "node:http", "node:stream"],
+    "messages/store.ts": ["effect", "node:fs", "node:sqlite"],
   });
-  // The two files that use one function of node:fs, and the one that makes the
-  // private folder.
   expect(listed(/import \{([^}]*)\} from "node:fs"/g)).toEqual({
-    "messages/main.ts": [" realpathSync "],
-    "messages/no-words.ts": [" writeSync "],
+    "messages/gate.ts": [" fstatSync, writeSync "],
     "messages/store.ts": [" statSync "],
-  });
-  expect(listed(/\bfs\.(\w+)/g)).toEqual({
-    "messages/listen.ts": ["chmodSync", "lstatSync", "mkdirSync", "rmSync"],
-  });
-  // Calls of macOS. `dlopen` could reach any other library.
-  expect(listed(/dlopen\(("[^"]*")/g)).toEqual({
-    "messages/native.ts": ['"/usr/lib/libSystem.B.dylib"'],
-  });
-  expect(listed(/^ {2}(\w+): \{ args: /gm)).toEqual({
-    "messages/native.ts": [
-      "filesec_free",
-      "filesec_init",
-      "filesec_query_property",
-      "lstatx_np",
-      "sandbox_free_error",
-      "sandbox_init",
-      "setenv",
-      "strerror",
-    ],
   });
 });
 
-// So no read can come before the sandbox, which gives the path to who enters it.
-test("only the sandbox says where the database is", () => {
-  expect(listed(/Library\/Messages/g)).toEqual({
-    "messages/sandbox.ts": ["Library/Messages"],
-  });
-  expect(listed(/new Entered\b/g)).toEqual({
-    "messages/sandbox.ts": ["new Entered"],
-  });
+// The gate says where it is.
+test("no file knows where the database is", () => {
+  expect(listed(/Library|homedir|HOME/g)).toEqual({});
 });
 
 test("no file uses more of Bun and the process than the listed names", () => {
@@ -139,7 +94,7 @@ test("no file uses more of Bun and the process than the listed names", () => {
       /\b(?:(?:Bun|globalThis|eval|fetch|require|Function|Worker|WebSocket|XMLHttpRequest)\b|import\(|process(?:\??\.\w+|[[;,)]))/g,
     ),
   ).toEqual({
-    "messages/main.ts": ["process.geteuid"],
+    "messages/gate.ts": ["process.exit", "process.stdin"],
     "messages/no-words.ts": ["process.exit", "process.on"],
   });
 });
@@ -150,26 +105,21 @@ test("the log lines are the listed ones", () => {
   expect(
     listed(/\b(?:console|Console\.\w+|writeSync|stderr|stdout)\b/g),
   ).toEqual({
-    "messages/answer.ts": ["Console.error"],
-    "messages/main.ts": ["Console.error"],
-    "messages/no-words.ts": ["writeSync"],
+    "messages/gate.ts": ["writeSync"],
   });
-  expect(listed(/[`"](messages: [^`"]*)[`"]/g)).toEqual({
+  // The first comes from `log`, and the other shows whoever starts the engine
+  // by hand what to start.
+  expect(listed(/writeSync\(([^;]*)\);/g)).toEqual({
+    "messages/gate.ts": [
+      '2, "Start mac-readers-messages, which starts this program.\\n"',
+      "LOG, `messages: ${line}\\n`",
+    ],
+  });
+  expect(listed(/\blog\(([^;]*?),?\s*\);/g)).toEqual({
     "messages/answer.ts": [
-      "messages: GET ${path} ${reply.status}",
-      "messages: panicked",
-      "messages: unknown request ${reply.status}",
+      ' method === "GET" && ROUTES.includes(path) ? `GET ${path} ${status}` : `unknown request ${status}`',
+      '"panicked"',
     ],
-    "messages/main.ts": [
-      "messages: listening on ${socket}",
-      "messages: will not start: ${message}",
-    ],
-    "messages/no-words.ts": ["messages: panicked\\n"],
-  });
-  // Every line starts with the reader's name, so the list above has them all.
-  expect(listed(/(?:Console\.error|writeSync)\(\s*(?:2, )?([^\s]+)/g)).toEqual({
-    "messages/answer.ts": ['"messages:', "method"],
-    "messages/main.ts": ["`messages:"],
-    "messages/no-words.ts": ['"messages:'],
+    "messages/no-words.ts": ['"panicked"'],
   });
 });

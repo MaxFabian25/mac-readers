@@ -3,7 +3,8 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Console, Effect, Schema, Stdio } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { affected, RUST_READERS } from "./affected.ts";
+import { READERS } from "../src/readers.ts";
+import { affected } from "./affected.ts";
 
 const CHECKS: Readonly<Record<string, string>> = {
   "rust-format": "cargo fmt --all --check",
@@ -23,12 +24,11 @@ const commands: Readonly<Record<string, string>> = {
   ...CHECKS,
   faults: FAULTS,
   ...Object.fromEntries(
-    RUST_READERS.map((name) => [
+    READERS.map((name) => [
       name,
       `cargo test --locked -p mac-readers-service -p mac-readers-${name}`,
     ]),
   ),
-  messages: "bun --no-env-file test tests/message",
 };
 
 class ChecksFailed extends Schema.TaggedError<

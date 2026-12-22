@@ -5,7 +5,7 @@ import { Console, Effect, FileSystem, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { Launchd } from "./launchd.ts";
 import { Protection } from "./protection.ts";
-import { Home, labelOf, pathsIn, READERS } from "./readers.ts";
+import { ENGINE, Home, labelOf, pathsIn, READERS } from "./readers.ts";
 import type { Reader } from "./readers.ts";
 
 const ROOT = `${import.meta.dir}/..`;
@@ -19,16 +19,26 @@ export class InstallFailed extends Schema.TaggedError<
 
 const failed = (message: string) => new InstallFailed({ message });
 
+/** The Bun that is built into the engine of the Messages reader. bun.lock holds
+ * its version and checksum, so the reader stays the same whichever Bun the user
+ * has, and keeps its permission until this repository moves to another one. */
+export const PINNED_BUN = `${ROOT}/node_modules/@oven/bun-darwin-${
+  process.arch === "arm64" ? "aarch64" : "x64-baseline"
+}/bin/bun`;
+
 const run = Effect.fnUntraced(function* (
   program: string,
   args: ReadonlyArray<string>,
   missing: string,
+  env: Record<string, string> = {},
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const code = yield* spawner
     .exitCode(
       ChildProcess.make(program, args, {
         cwd: ROOT,
+        env,
+        extendEnv: true,
         stdout: "inherit",
         stderr: "inherit",
       }),
@@ -59,30 +69,6 @@ export const compile = (to: string, program = `${ROOT}/src/main.ts`) =>
     "bun did not start",
   );
 
-/** Compiles one reader from this folder. */
-const compileReader = Effect.fnUntraced(function* (reader: Reader) {
-  const name = `mac-readers-${reader}`;
-  if (reader === "messages") {
-    return yield* run(
-      process.execPath,
-      [
-        "run",
-        "--no-env-file",
-        `${ROOT}/src/build-messages.ts`,
-        `${BUILT}/${name}`,
-      ],
-      "bun did not start",
-    );
-  }
-  yield* run(
-    "cargo",
-    ["build", "--locked", "--release", "-p", name],
-    "Rust is missing. Install it from https://rustup.rs and run this again.",
-  );
-  const fs = yield* FileSystem.FileSystem;
-  yield* fs.copyFile(`${ROOT}/target/release/${name}`, `${BUILT}/${name}`);
-});
-
 /** What macOS enforces for a reader. Without "runtime", any program the user
  * runs could start the reader with a library of its own inside, or attach a
  * debugger to it, and so hold the reader's permission. With it, macOS lets a
@@ -94,6 +80,84 @@ const signing = (reader: Reader) => [
     ? ["--entitlements", `${ROOT}/crates/${reader}/Entitlements.plist`]
     : []),
 ];
+
+const sign = (
+  name: string,
+  identifier: string,
+  identity: string,
+  options: ReadonlyArray<string>,
+) =>
+  run(
+    "/usr/bin/codesign",
+    [
+      "--force",
+      "--sign",
+      identity,
+      "--identifier",
+      identifier,
+      ...options,
+      `${BUILT}/${name}`,
+    ],
+    "codesign is missing",
+  );
+
+/** Compiles and signs the engine of the Messages reader, and gives the hash by
+ * which macOS knows it. Only the gate holds a permission, so the engine has a
+ * name of its own. */
+const buildEngine = Effect.fnUntraced(function* (identity: string) {
+  yield* run(
+    PINNED_BUN,
+    [
+      "run",
+      "--no-env-file",
+      `${ROOT}/src/build-messages.ts`,
+      `${BUILT}/${ENGINE}`,
+    ],
+    'The pinned Bun is missing. Run "bun install --production --frozen-lockfile" and then this again.',
+  );
+  yield* sign(
+    ENGINE,
+    `${labelOf("messages")}.engine`,
+    identity,
+    signing("messages"),
+  );
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const signature = yield* spawner
+    .string(
+      ChildProcess.make("/usr/bin/codesign", [
+        "-d",
+        "--verbose=3",
+        `${BUILT}/${ENGINE}`,
+      ]),
+      { includeStderr: true },
+    )
+    .pipe(Effect.mapError(() => failed("codesign is missing")));
+  const [, code] = /^CDHash=([0-9a-f]{40})$/m.exec(signature) ?? [];
+  if (code === undefined) {
+    return yield* failed("codesign named no hash. Nothing was installed.");
+  }
+  return code;
+});
+
+/** Compiles and signs one reader from this folder. */
+const buildReader = Effect.fnUntraced(function* (
+  reader: Reader,
+  identity: string,
+) {
+  const name = `mac-readers-${reader}`;
+  yield* run(
+    "cargo",
+    ["build", "--locked", "--release", "-p", name],
+    "Rust is missing. Install it from https://rustup.rs and run this again.",
+    // It starts this engine and no other.
+    reader === "messages"
+      ? { MAC_READERS_ENGINE_CODE: yield* buildEngine(identity) }
+      : {},
+  );
+  const fs = yield* FileSystem.FileSystem;
+  yield* fs.copyFile(`${ROOT}/target/release/${name}`, `${BUILT}/${name}`);
+  yield* sign(name, labelOf(reader), identity, signing(reader));
+});
 
 const source = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -147,20 +211,7 @@ export const build = Effect.fn("build")(function* (
     // One at a time, because Cargo would otherwise share settings between
     // them. Then adding a reader would change the others, and macOS would
     // forget their permissions.
-    yield* compileReader(reader);
-    yield* run(
-      "/usr/bin/codesign",
-      [
-        "--force",
-        "--sign",
-        identity,
-        "--identifier",
-        labelOf(reader),
-        ...signing(reader),
-        `${BUILT}/mac-readers-${reader}`,
-      ],
-      "codesign is missing",
-    );
+    yield* buildReader(reader, identity);
   }
   yield* compile(`${BUILT}/mac-readers`);
 });
@@ -233,7 +284,9 @@ export const place = Effect.fn("place")(function* (
     const program = `${built}/mac-readers-${reader}`;
     const agent = agentFile(home, reader);
     const loaded = yield* launchd.isLoaded(label);
+    const engine = reader === "messages";
     const same =
+      (!engine || (yield* sameBytes(`${built}/${ENGINE}`, paths.engine))) &&
       (yield* sameBytes(program, paths.binary(reader))) &&
       (yield* fs
         .readFileString(paths.agent(reader))
@@ -246,6 +299,9 @@ export const place = Effect.fn("place")(function* (
       yield* launchd.unload(label);
     }
     if (!same) {
+      if (engine) {
+        yield* put(`${built}/${ENGINE}`, paths.engine);
+      }
       yield* put(program, paths.binary(reader));
       yield* fs.writeFileString(paths.agent(reader), agent);
     }
@@ -268,8 +324,8 @@ export const install = Effect.fn("install")(function* (
     );
   }
   if (readers.includes("messages")) {
-    // It is about to hold Full Disk Access, and a newer Bun or macOS could have
-    // taken a protection away.
+    // It is about to hold Full Disk Access, and a newer macOS could have taken a
+    // protection away.
     const protection = yield* Protection;
     yield* protection
       .check(`${BUILT}/mac-readers-messages`)
@@ -296,6 +352,7 @@ export const uninstall = Effect.fn("uninstall")(function* (
     for (const file of [
       paths.agent(reader),
       paths.binary(reader),
+      ...(reader === "messages" ? [paths.engine] : []),
       paths.socket(reader),
       paths.log(reader),
     ]) {

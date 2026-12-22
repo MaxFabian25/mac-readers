@@ -1,14 +1,13 @@
 // Looks inside the built readers for what they can ask macOS to do. Each list
 // is complete, so one more library, call or permission fails here. Run
 // `bun run check build` first. Anyone can do the same by hand with `otool -L`
-// and `strings` on an installed reader. What the Messages reader can do does not
-// show from the outside, so tests/messages-reader.test.ts runs it instead.
+// and `strings` on an installed reader. What the engine of the Messages reader
+// can do does not show from the outside, so tests/messages-reader.test.ts runs it.
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Console, Effect, FileSystem, Schema } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { BUILT } from "../src/install.ts";
-import { labelOf, READERS } from "../src/readers.ts";
-import type { Reader } from "../src/readers.ts";
+import { ENGINE, labelOf } from "../src/readers.ts";
 
 /** Reading lists, texts and dates, which changes nothing. */
 const PLAIN = [
@@ -16,21 +15,22 @@ const PLAIN = [
   "lengthOfBytesUsingEncoding:",
 ];
 
-const EXPECTED: Readonly<
-  Record<
-    Reader,
-    {
-      readonly frameworks: ReadonlyArray<string>;
-      readonly permission: ReadonlyArray<string>;
-      /** What the signature asks of macOS. */
-      readonly entitlements: ReadonlyArray<string>;
-      /** Every Objective-C method that takes an argument. A method without one
-       * cannot name anything to save or remove. */
-      readonly calls: ReadonlyArray<string>;
-    }
-  >
-> = {
-  calendar: {
+interface Expected {
+  readonly identifier: string;
+  readonly frameworks: ReadonlyArray<string>;
+  readonly permission: ReadonlyArray<string>;
+  /** What the signature asks of macOS. */
+  readonly entitlements: ReadonlyArray<string>;
+  /** Every Objective-C method that takes an argument. A method without one
+   * cannot name anything to save or remove. */
+  readonly calls: ReadonlyArray<string>;
+  /** Every other library, for a program that uses no framework. */
+  readonly libraries?: ReadonlyArray<string>;
+}
+
+const EXPECTED: Readonly<Record<string, Expected>> = {
+  "mac-readers-calendar": {
+    identifier: labelOf("calendar"),
     frameworks: ["EventKit", "Foundation"],
     permission: ["NSCalendarsFullAccessUsageDescription"],
     entitlements: ["com.apple.security.personal-information.calendars"],
@@ -45,7 +45,8 @@ const EXPECTED: Readonly<
       "secondsFromGMTForDate:",
     ],
   },
-  reminders: {
+  "mac-readers-reminders": {
+    identifier: labelOf("reminders"),
     frameworks: ["CoreFoundation", "EventKit", "Foundation"],
     permission: ["NSRemindersFullAccessUsageDescription"],
     entitlements: [],
@@ -63,7 +64,8 @@ const EXPECTED: Readonly<
       "setTimeZone:",
     ],
   },
-  contacts: {
+  "mac-readers-contacts": {
+    identifier: labelOf("contacts"),
     frameworks: ["Contacts", "Foundation"],
     permission: ["NSContactsUsageDescription"],
     entitlements: ["com.apple.security.personal-information.addressbook"],
@@ -82,13 +84,27 @@ const EXPECTED: Readonly<
       "setPredicate:",
     ],
   },
-  // It opens a file and calls no Apple framework at all.
-  messages: { frameworks: [], permission: [], entitlements: [], calls: [] },
+  // It starts the next one and reads nothing.
+  "mac-readers-messages": {
+    identifier: labelOf("messages"),
+    frameworks: [],
+    permission: [],
+    entitlements: [],
+    calls: [],
+    // Rust's own library names the second one and uses nothing of it here.
+    libraries: ["libSystem.B", "libiconv.2"],
+  },
+  // It opens a file and calls no Apple framework at all. These libraries are what
+  // Bun itself needs. It opens one more when it reads, which is SQLite.
+  [ENGINE]: {
+    identifier: `${labelOf("messages")}.engine`,
+    frameworks: [],
+    permission: [],
+    entitlements: [],
+    calls: [],
+    libraries: ["libSystem.B", "libc++.1", "libicucore.A", "libresolv.9"],
+  },
 };
-
-/** The parts of macOS that Bun itself needs. The Messages reader opens one more
- * when it reads, which is SQLite. */
-const BUN_NEEDS = ["libSystem.B", "libc++.1", "libicucore.A", "libresolv.9"];
 
 class BinaryCheckFailed extends Schema.TaggedError<
   BinaryCheckFailed,
@@ -104,8 +120,8 @@ const program = Effect.gen(function* () {
   const print = (program: string, ...args: ReadonlyArray<string>) =>
     spawner.string(ChildProcess.make(program, args), { includeStderr: true });
   const wrong: Array<string> = [];
-  for (const reader of READERS) {
-    const binary = `${BUILT}/mac-readers-${reader}`;
+  for (const [name, expected] of Object.entries(EXPECTED)) {
+    const binary = `${BUILT}/${name}`;
     if (!(yield* fs.exists(binary))) {
       return yield* new BinaryCheckFailed({ message: `${binary} is missing` });
     }
@@ -118,21 +134,21 @@ const program = Effect.gen(function* () {
       const less = should.filter((name) => !is.includes(name));
       if (more.length > 0 || less.length > 0) {
         wrong.push(
-          `${reader}: ${what}: not on the list: ${more.join(", ") || "none"}; missing: ${less.join(", ") || "none"}`,
+          `${name}: ${what}: not on the list: ${more.join(", ") || "none"}; missing: ${less.join(", ") || "none"}`,
         );
       }
     };
-    const { frameworks, permission, entitlements, calls } = EXPECTED[reader];
+    const { frameworks, permission, entitlements, calls, libraries } = expected;
     // Without `-a` it leaves out the machine code, where bytes can look like text.
     // It cannot read a program from Bun, and that has no machine code to confuse.
     const strings =
-      reader === "messages"
+      name === ENGINE
         ? new TextDecoder("latin1").decode(yield* fs.readFile(binary))
         : yield* print("/usr/bin/strings", binary);
     const linked = yield* print("/usr/bin/otool", "-L", binary);
     compare("frameworks", found(linked, /\/(\w+)\.framework\//g), frameworks);
-    if (reader === "messages") {
-      compare("libraries", found(linked, /\/([^/]+)\.dylib /g), BUN_NEEDS);
+    if (libraries !== undefined) {
+      compare("libraries", found(linked, /\/([^/]+)\.dylib /g), libraries);
     }
     compare(
       "permissions",
@@ -152,7 +168,7 @@ const program = Effect.gen(function* () {
       binary,
     );
     compare("identifier", found(signature, /^Identifier=(.*)$/gm), [
-      labelOf(reader),
+      expected.identifier,
     ]);
     // It keeps other programs' libraries and debuggers out of the reader.
     compare("signing options", found(signature, /\((.*\bruntime\b.*)\)/g), [

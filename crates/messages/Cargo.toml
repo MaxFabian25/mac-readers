@@ -1,0 +1,17 @@
+[package]
+name = "mac-readers-messages"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+libc.workspace = true
+mac-readers-service.workspace = true
+rustix.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

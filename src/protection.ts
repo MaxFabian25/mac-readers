@@ -1,9 +1,11 @@
-// Tries the finished Messages reader before it gets Full Disk Access: that it
-// runs nobody else's code, reads one file and keeps a text out of its log. The
-// installer and the tests ask the same. It starts the reader only in temporary
-// homes with a made-up database.
+// Tries the finished Messages reader before it gets Full Disk Access: that its
+// engine is the one it was built with, gets nothing from whoever starts the
+// reader, reads one file and keeps a text out of the log. The installer and the
+// tests ask the same. It starts the reader only in temporary homes with a made-up
+// database.
 import { Database } from "bun:sqlite";
 import { dlopen, ptr } from "bun:ffi";
+import { dirname } from "node:path";
 import {
   Context,
   Effect,
@@ -11,6 +13,7 @@ import {
   FileSystem,
   Layer,
   Match,
+  Option,
   Schedule,
   Schema,
   Stream,
@@ -18,7 +21,7 @@ import {
 import type { HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { ask, health } from "./client.ts";
-import { Home, pathsIn } from "./readers.ts";
+import { ENGINE, Home, pathsIn } from "./readers.ts";
 
 export class Unprotected extends Schema.TaggedError<
   Unprotected,
@@ -67,8 +70,8 @@ const about = (
   names: ReadonlyArray<string>,
 ): ReadonlyArray<Question> => names.map((name) => [operation, kind, name]);
 
-/** What the reader needs, which `src/messages/sandbox.ts` opens. */
-const open = (home: string): ReadonlyArray<Question> => {
+/** What the engine needs, which crates/messages/src/engine.rs opens. */
+const open = (home: string, engine: string): ReadonlyArray<Question> => {
   const database = `${home}/${DATABASE}`;
   return [
     ...about("file-read-data", A_PATH, [
@@ -84,6 +87,9 @@ const open = (home: string): ReadonlyArray<Question> => {
       home,
       "/",
     ]),
+    // To start at all. It is in the sandbox by then.
+    ...about("file-read-data", A_PATH, ["/"]),
+    ...about("process-exec*", A_PATH, [engine]),
   ];
 };
 
@@ -100,7 +106,6 @@ export const closed = (home: string): ReadonlyArray<Question> => {
   ];
   return [
     ["process-fork"],
-    ["process-exec*"],
     ["network-outbound"],
     ["network-inbound"],
     ["network-bind"],
@@ -118,7 +123,6 @@ export const closed = (home: string): ReadonlyArray<Question> => {
       `${home}/Library`,
       home,
       "/private/tmp",
-      "/",
     ]),
     ...about("file-write-data", A_PATH, [
       database,
@@ -138,18 +142,24 @@ export const closed = (home: string): ReadonlyArray<Question> => {
       `${database}-wal`,
       `${database}-shm`,
     ]),
-    ...about("mach-lookup", A_SERVICE, [
-      "com.apple.tccd",
-      "com.apple.pasteboard.1",
-      "com.apple.dnssd.service",
-      "com.apple.nsurlsessiond",
-      "com.apple.cfnetwork.cfnetworkagent",
-      "com.apple.CalendarAgent",
-      "com.apple.contactsd.persistence",
-      "com.apple.remindd",
-    ]),
   ];
 };
+
+/** Every service that macOS runs for this user or for all, from launchd. */
+export const everyService = Effect.gen(function* () {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const lists = yield* Effect.forEach(
+    ["system", `gui/${process.getuid?.()}`, `user/${process.getuid?.()}`],
+    (domain) =>
+      spawner.string(ChildProcess.make("/bin/launchctl", ["print", domain])),
+    { concurrency: "unbounded" },
+  );
+  const names = new Set(lists.join().match(/[\w-]+(?:\.[\w-]+){2,}/g));
+  if (!names.has("com.apple.tccd")) {
+    return yield* unprotected("could not be tried: launchd names no services");
+  }
+  return about("mach-lookup", A_SERVICE, [...names]);
+});
 
 const c = (text: string) => ptr(Buffer.from(`${text}\0`));
 
@@ -185,6 +195,24 @@ export const macosLets = () => {
   };
 };
 
+/** Files that Bun opens before any code of a program runs: the first when a
+ * setting names it, and the other two when they are in the folder that the
+ * program starts in. macOS writes down when somebody last read a file. */
+const UNTOUCHED = ["note", ".env", "bunfig.toml"];
+const LONG_AGO = new Date("2001-01-01T00:00:00Z");
+/** When it was last written. macOS notes a read only if the last one is older. */
+const A_DAY_LATER = new Date("2001-01-02T00:00:00Z");
+
+const touchesNone = Effect.fnUntraced(function* (home: string) {
+  const fs = yield* FileSystem.FileSystem;
+  for (const file of UNTOUCHED) {
+    const { atime } = yield* fs.stat(`${home}/${file}`);
+    if (Option.getOrThrow(atime).getTime() !== LONG_AGO.getTime()) {
+      return yield* unprotected(`opens ${file}`);
+    }
+  }
+});
+
 /** A home with a made-up database, and files that the reader must not touch. */
 export const makeHome = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -208,14 +236,22 @@ export const makeHome = Effect.gen(function* () {
     `${home}/planted.js`,
     'require("node:fs").writeFileSync(`${__dirname}/ran`, "");',
   );
-  yield* fs.writeFileString(
-    `${home}/bunfig.toml`,
-    `preload = ["${home}/planted.js"]\n`,
+  // Bun would print the line of it that it cannot read, and picks the way to
+  // read it by the name.
+  yield* fs.writeFileString(`${home}/note`, "A made-up private note\n");
+  for (const link of ["note.toml", "note.json", "note.env"]) {
+    yield* fs.symlink(`${home}/note`, `${home}/${link}`);
+  }
+  // Whoever opens a pipe that nobody writes to waits.
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  yield* spawner.exitCode(
+    ChildProcess.make("/usr/bin/mkfifo", [`${home}/pipe`]),
   );
-  yield* fs.writeFileString(
-    `${home}/.env`,
-    `BUN_OPTIONS=--preload=${home}/planted.js\n`,
-  );
+  yield* fs.writeFileString(`${home}/.env`, "MADE_UP=1\n");
+  yield* fs.writeFileString(`${home}/bunfig.toml`, "# made up\n");
+  for (const file of UNTOUCHED) {
+    yield* fs.utimes(`${home}/${file}`, LONG_AGO, A_DAY_LATER);
+  }
   yield* Effect.sync(() => {
     const database = new Database(`${home}/${DATABASE}`);
     database.run(SCHEMA);
@@ -229,13 +265,17 @@ export const makeHome = Effect.gen(function* () {
   return home;
 });
 
-/** Settings that make another program from Bun run the file they name, or write
- * down what it does. The reader must stop when it finds one. */
-const hostile = (planted: string): ReadonlyArray<Record<string, string>> => [
+/** Settings that make another program from Bun run the file they name, write down
+ * what it does, or let a debugger in. The engine holds no part of Bun for them,
+ * so it stops when it finds one. */
+const unknownToTheEngine = (
+  planted: string,
+): ReadonlyArray<Record<string, string>> => [
   { BUN_BE_BUN: "1" },
   { BUN_INSPECT_PRELOAD: planted },
   { BUN_OPTIONS: `--preload=${planted}` },
   { BUN_OPTIONS: "--cpu-prof" },
+  { BUN_OPTIONS: "--inspect=127.0.0.1:0" },
 ];
 
 const start = Effect.fnUntraced(function* (
@@ -245,63 +285,97 @@ const start = Effect.fnUntraced(function* (
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   // With BUN_BE_BUN, a program from Bun runs the file that it is given.
-  return yield* spawner.spawn(
+  const child = yield* spawner.spawn(
     ChildProcess.make(program, [`${home}/planted.js`], {
       cwd: home,
       env: { HOME: home, ...env },
       stdout: "ignore",
     }),
   );
+  const log = yield* child.stderr.pipe(
+    Stream.decodeText,
+    Stream.mkString,
+    Effect.forkScoped,
+  );
+  return { child, log: Fiber.join(log) };
 });
 
-/** Whether the reader in `home` answers, once it does or has ended. */
-const answers = (child: ChildProcessSpawner.ChildProcessHandle, home: string) =>
-  health("messages").pipe(
-    Effect.provideService(Home, home),
-    Effect.retry(Schedule.spaced("50 millis")),
-    Effect.as(true),
-    Effect.raceFirst(Effect.as(child.exitCode, false)),
+const soon = <A, E, R>(effect: Effect.Effect<A, E, R>, problem: string) =>
+  Effect.timeoutOrElse(effect, {
     // The first start of a new program takes macOS seconds.
-    Effect.timeoutOrElse({
-      duration: "60 seconds",
-      orElse: () => Effect.fail(unprotected("did not start or end")),
-    }),
-  );
+    duration: "60 seconds",
+    orElse: () => Effect.fail(unprotected(problem)),
+  });
 
-const obeysNobody = Effect.fnUntraced(function* (program: string) {
+const ALONE = "Start mac-readers-messages, which starts this program.\n";
+
+/** Without the gate the engine has no permission, and does nothing. */
+const doesNothingAlone = Effect.fnUntraced(function* (engine: string) {
   const fs = yield* FileSystem.FileSystem;
   yield* Effect.forEach(
-    hostile("planted.js"),
+    [{}, ...unknownToTheEngine("planted.js")],
     Effect.fnUntraced(function* (settings) {
       const home = yield* makeHome;
-      const [name = ""] = Object.keys(settings);
-      const child = yield* start(program, home, settings);
-      if (yield* answers(child, home)) {
-        return yield* unprotected(`starts with ${name} in its environment`);
+      const [name] = Object.keys(settings);
+      const { log } = yield* start(engine, home, settings);
+      const said = yield* soon(log, "has an engine that does not end");
+      if (name === undefined) {
+        yield* touchesNone(home);
+      }
+      if (name === undefined ? said !== ALONE : said.includes(ALONE)) {
+        return yield* unprotected(
+          `has an engine that starts with ${name ?? "nothing"} in its environment`,
+        );
       }
       if (yield* fs.exists(`${home}/ran`)) {
-        return yield* unprotected(`runs a file that ${name} names`);
+        return yield* unprotected(`has an engine that runs a file for ${name}`);
       }
     }, Effect.scoped),
     { concurrency: "unbounded", discard: true },
   );
 });
 
+/** macOS must end any other program in the engine's place. */
+const startsNoOther = Effect.fnUntraced(function* (program: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const home = yield* makeHome;
+  yield* fs.copyFile(program, `${home}/reader`);
+  yield* fs.copyFile(program, `${home}/${ENGINE}`);
+  const { log } = yield* start(`${home}/reader`, home);
+  const said = yield* soon(log, "runs another program as its engine");
+  if (!said.endsWith("messages: the engine ended: signal: 9 (SIGKILL)\n")) {
+    return yield* unprotected("runs another program as its engine");
+  }
+}, Effect.scoped);
+
 const Texts = Schema.Struct({
   texts: Schema.Array(Schema.Struct({ text: Schema.NullOr(Schema.String) })),
 });
 
-const readsOneFile = Effect.fnUntraced(function* (program: string) {
+/** Names of a file that Bun opens and shows when a setting names it. */
+const NAMED = ["note", "note.toml", "note.json", "note.env", "pipe"];
+
+/** Starts the reader with a setting that names `file`, and asks for a text. */
+const readsOneFile = Effect.fnUntraced(function* (
+  program: string,
+  known: ReadonlyArray<Question>,
+  file: string,
+) {
   const fs = yield* FileSystem.FileSystem;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const home = yield* makeHome;
-  const child = yield* start(program, home);
-  const log = yield* child.stderr.pipe(
-    Stream.decodeText,
-    Stream.mkString,
-    Effect.forkScoped,
+  const { child, log } = yield* start(program, home, {
+    BUN_OPTIONS: `--config=${home}/${file}`,
+  });
+  const answers = yield* health("messages").pipe(
+    Effect.provideService(Home, home),
+    Effect.retry(Schedule.spaced("50 millis")),
+    Effect.as(true),
+    Effect.raceFirst(Effect.as(child.exitCode, false)),
+    (tried) => soon(tried, "did not start or end"),
   );
-  if (!(yield* answers(child, home))) {
-    return yield* unprotected(`did not start: ${yield* Fiber.join(log)}`);
+  if (!answers) {
+    return yield* unprotected(`did not start: ${yield* log}`);
   }
   const { texts } = yield* ask(
     "messages",
@@ -312,29 +386,45 @@ const readsOneFile = Effect.fnUntraced(function* (program: string) {
   if (texts[0]?.text !== TEXT) {
     return yield* unprotected("did not give a text that it should");
   }
+  const print = (command: string, ...args: ReadonlyArray<string>) =>
+    Effect.map(spawner.string(ChildProcess.make(command, args)), (text) =>
+      text.trim(),
+    );
+  const engine = yield* print("/usr/bin/pgrep", "-P", String(child.pid));
+  const given = yield* print("/bin/ps", "-Eww", "-o", "command=", "-p", engine);
+  if (given !== ENGINE) {
+    return yield* unprotected("passes on what it was started with");
+  }
   // It means an unfinished change to SQLite, so it comes after the reading.
   yield* fs.writeFileString(`${home}/${DATABASE}-journal`, "");
   const lets = macosLets();
-  for (const question of open(home)) {
-    if (lets(child.pid, question) !== true) {
-      return yield* unprotected(`may not ${question.join(" ")}`);
+  const needed = open(
+    home,
+    `${dirname(yield* fs.realPath(program))}/${ENGINE}`,
+  );
+  const others = [...closed(home), ...known];
+  for (const [pid, question, should] of [
+    ...needed.map((question) => [Number(engine), question, true] as const),
+    ...others.map((question) => [Number(engine), question, false] as const),
+    // The gate has the permission and no use for it.
+    ...[...needed, ...others].map(
+      (question) => [child.pid, question, false] as const,
+    ),
+  ]) {
+    if (lets(pid, question) !== should) {
+      return yield* unprotected(
+        `may ${should ? "not " : ""}${question.join(" ")}`,
+      );
     }
-  }
-  for (const question of closed(home)) {
-    if (lets(child.pid, question) !== false) {
-      return yield* unprotected(`may ${question.join(" ")}`);
-    }
-  }
-  if (yield* fs.exists(`${home}/ran`)) {
-    return yield* unprotected("runs a file that its folder names");
   }
   yield* child.kill();
+  yield* touchesNone(home);
   const { socket } = pathsIn(home);
   const expected = `messages: listening on ${socket("messages")}
 messages: GET /v1/health 200
 messages: GET /v1/texts 200
 `;
-  if ((yield* Fiber.join(log)) !== expected) {
+  if ((yield* log) !== expected) {
     return yield* unprotected("writes something else than routes in its log");
   }
 }, Effect.scoped);
@@ -343,10 +433,20 @@ messages: GET /v1/texts 200
 const isSigned = Effect.fnUntraced(function* (program: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const signature = yield* spawner.string(
-    ChildProcess.make("/usr/bin/codesign", ["-d", "--verbose=2", program]),
+    ChildProcess.make("/usr/bin/codesign", [
+      "-d",
+      "--verbose=2",
+      "--entitlements",
+      "-",
+      "--xml",
+      program,
+    ]),
     { includeStderr: true },
   );
-  if (!/^CodeDirectory .*\(.*\bruntime\b.*\)/m.test(signature)) {
+  if (
+    !/^CodeDirectory .*\((?:adhoc,)?runtime\) /m.test(signature) ||
+    signature.includes("<key>")
+  ) {
     return yield* unprotected("lets other programs load code into it");
   }
 });
@@ -370,10 +470,18 @@ export class Protection extends Context.Service<
       return {
         check: Effect.fnUntraced(
           function* (program) {
+            const engine = `${dirname(program)}/${ENGINE}`;
             yield* isSigned(program);
-            yield* Effect.all([obeysNobody(program), readsOneFile(program)], {
-              concurrency: "unbounded",
-            });
+            yield* isSigned(engine);
+            const known = yield* everyService;
+            yield* Effect.all(
+              [
+                doesNothingAlone(engine),
+                startsNoOther(program),
+                ...NAMED.map((file) => readsOneFile(program, known, file)),
+              ],
+              { concurrency: "unbounded" },
+            );
           },
           Effect.provideContext(services),
           Effect.catchTag(["PlatformError", "ReaderProblem"], ({ message }) =>

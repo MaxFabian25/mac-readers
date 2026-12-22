@@ -22,6 +22,10 @@
     "@effect/platform-bun": "4.2.1",
     "effect": "4.2.1"
   },
+  "optionalDependencies": {
+    "@oven/bun-darwin-aarch64": "1.5.0",
+    "@oven/bun-darwin-x64-baseline": "1.5.0"
+  },
   "devDependencies": {
     "@effect/tsgo": "0.79.0",
     "@oxlint/plugins": "1.98.0",

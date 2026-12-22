@@ -129,7 +129,14 @@ export const fakeSpawner = (
     ChildProcessSpawner.make((command) =>
       Effect.sync(() => {
         const words = ChildProcess.isStandardCommand(command)
-          ? [command.command, ...command.args.map(String)]
+          ? [
+              ...Object.entries(command.options.env ?? {}).flatMap(
+                ([name, value]) =>
+                  typeof value === "string" ? [`${name}=${value}`] : [],
+              ),
+              command.command,
+              ...command.args.map(String),
+            ]
           : [];
         ran.push(words.join(" "));
         return ChildProcessSpawner.makeHandle({
@@ -141,7 +148,7 @@ export const fakeSpawner = (
           stdin: Sink.drain,
           stdout: Stream.make(Buffer.from(outputOf(words))),
           stderr: Stream.empty,
-          all: Stream.empty,
+          all: Stream.make(Buffer.from(outputOf(words))),
           getInputFd: () => Sink.drain,
           getOutputFd: () => Stream.empty,
           unref: Effect.succeed(Effect.void),

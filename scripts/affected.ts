@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
-
-export const RUST_READERS = ["calendar", "reminders", "contacts"] as const;
+import { READERS } from "../src/readers.ts";
 
 const changes = (base: string) => {
   if (!/^[a-f0-9]{40}$/.test(base)) return [];
@@ -44,7 +43,7 @@ export const affected = (checks: ReadonlyArray<string>) => {
   ) {
     return checks.filter((check) => check !== "rust-test");
   }
-  const reader = RUST_READERS.find((name) =>
+  const reader = READERS.find((name) =>
     code.every(
       (path) =>
         path.startsWith("crates/" + name + "/") &&

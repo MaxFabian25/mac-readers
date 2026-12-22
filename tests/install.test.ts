@@ -6,11 +6,12 @@ import {
   build,
   BUILT,
   install,
+  PINNED_BUN,
   place,
   uninstall,
 } from "../src/install.ts";
 import { Protection, Unprotected } from "../src/protection.ts";
-import { labelOf, READERS } from "../src/readers.ts";
+import { ENGINE, labelOf, READERS } from "../src/readers.ts";
 import type { Reader } from "../src/readers.ts";
 import {
   fakeSpawner,
@@ -25,6 +26,11 @@ import {
 useTemporaryHome();
 
 let built = "";
+const CODE = "0123456789abcdef".repeat(3).slice(0, 40);
+
+/** What `codesign` says of the engine, whose hash the installer hands to Cargo. */
+const signature = (words: ReadonlyArray<string>) =>
+  words.includes("--verbose=3") ? `CDHash=${CODE}\n` : "";
 
 beforeEach(() => {
   built = `${temporary.home}/built`;
@@ -32,6 +38,7 @@ beforeEach(() => {
   for (const name of ["", ...READERS.map((reader) => `-${reader}`)]) {
     fs.writeFileSync(`${built}/mac-readers${name}`, `made up${name}`);
   }
+  fs.writeFileSync(`${built}/${ENGINE}`, "made up engine");
 });
 
 const mode = (path: string) => (fs.statSync(path).mode & 0o777).toString(8);
@@ -42,13 +49,13 @@ const everything = () =>
     .sort();
 
 describe("build", () => {
-  test("takes the pinned packages and signs with the certificate the user names", async () => {
+  test("takes the pinned packages and Bun, and signs with the certificate the user names", async () => {
     const ran: Array<string> = [];
     await Effect.runPromise(
       build(["calendar", "reminders", "contacts", "messages"], "Made-Up").pipe(
         Effect.provide(
           Layer.merge(
-            fakeSpawner(ran),
+            fakeSpawner(ran, undefined, signature),
             FileSystem.layerNoop({
               exists: () => Effect.succeed(true),
               makeDirectory: () => Effect.void,
@@ -59,10 +66,9 @@ describe("build", () => {
       ),
     );
     const root = BUILT.replace("/target/mac-readers", "");
+    const engine = `${BUILT}/${ENGINE}`;
     const readerCommands = (reader: Reader, entitlements = "") => [
-      reader === "messages"
-        ? `${process.execPath} run --no-env-file ${root}/src/build-messages.ts ${BUILT}/mac-readers-messages`
-        : `cargo build --locked --release -p mac-readers-${reader}`,
+      `${reader === "messages" ? `MAC_READERS_ENGINE_CODE=${CODE} ` : ""}cargo build --locked --release -p mac-readers-${reader}`,
       `/usr/bin/codesign --force --sign Made-Up --identifier ${labelOf(reader)} --options runtime ${entitlements}${BUILT}/mac-readers-${reader}`,
     ];
     expect(ran).toEqual([
@@ -75,6 +81,9 @@ describe("build", () => {
         "contacts",
         `--entitlements ${root}/crates/contacts/Entitlements.plist `,
       ),
+      `${PINNED_BUN} run --no-env-file ${root}/src/build-messages.ts ${engine}`,
+      `/usr/bin/codesign --force --sign Made-Up --identifier ${labelOf("messages")}.engine --options runtime ${engine}`,
+      `/usr/bin/codesign -d --verbose=3 ${engine}`,
       ...readerCommands("messages"),
       `${process.execPath} build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile ${BUILT}/mac-readers ${root}/src/main.ts`,
     ]);
@@ -96,8 +105,9 @@ describe("install from tested", () => {
     const git = fakeSpawner(
       ran,
       ([, verb]) => (verb === failed ? 1 : 0),
-      ([program, verb]) => {
-        if (program !== "git") return "";
+      (words) => {
+        const [program, verb] = words;
+        if (program !== "git") return signature(words);
         if (verb === "rev-parse") return head + "\n";
         if (verb === "status") return dirty;
         if (verb === "ls-remote") {
@@ -150,6 +160,26 @@ describe("install from tested", () => {
     expect(result.failure).toContain("tested");
   });
 
+  // It could start any engine then, or none.
+  test("does not build a Messages reader without the hash of its engine", async () => {
+    const ran: Array<string> = [];
+    const { failure } = await printed(
+      build(["messages"], "-").pipe(
+        Effect.provide(
+          Layer.merge(
+            fakeSpawner(ran),
+            FileSystem.layerNoop({
+              exists: () => Effect.succeed(true),
+              makeDirectory: () => Effect.void,
+            }),
+          ),
+        ),
+      ),
+    );
+    expect(failure).toBe("codesign named no hash. Nothing was installed.");
+    expect(ran.filter((call) => call.includes("cargo"))).toEqual([]);
+  });
+
   test("does not install a Messages reader that lacks a protection", async () => {
     const result = await attempt(head, head, "", "", "messages");
     expect(result.built).toBe(true);
@@ -168,6 +198,7 @@ describe("install", () => {
       ".mac-readers/bin/mac-readers",
       ".mac-readers/bin/mac-readers-calendar",
       ".mac-readers/bin/mac-readers-messages",
+      `.mac-readers/bin/${ENGINE}`,
       ".mac-readers/logs",
       ".mac-readers/run",
       "Library",
@@ -213,6 +244,18 @@ describe("install", () => {
     expect(loaded.get(labelOf("contacts")), "what launchd started").toBe(
       "newer",
     );
+  });
+
+  test("again replaces and restarts the Messages reader when only its engine changed", async () => {
+    await printed(place(["messages"], built));
+    launched.length = 0;
+    fs.writeFileSync(`${built}/${ENGINE}`, "newer engine");
+    await printed(place(["messages"], built));
+    expect(launched).toEqual([
+      `unload ${labelOf("messages")}`,
+      `load ${labelOf("messages")}.plist`,
+    ]);
+    expect(fs.readFileSync(paths().engine, "utf8")).toBe("newer engine");
   });
 
   test("again starts a reader that was stopped and closes an open folder", async () => {
@@ -282,6 +325,7 @@ describe("uninstall", () => {
     expect(launched).toEqual([`unload ${labelOf("messages")}`]);
     expect(before.filter((name) => !everything().includes(name))).toEqual([
       ".mac-readers/bin/mac-readers-messages",
+      `.mac-readers/bin/${ENGINE}`,
       ".mac-readers/logs/messages.log",
       ".mac-readers/run/messages.sock",
       `Library/LaunchAgents/${labelOf("messages")}.plist`,

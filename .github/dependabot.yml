@@ -34,6 +34,9 @@ updates:
           - version-update:semver-major
           - version-update:semver-minor
           - version-update:semver-patch
+      # Another Bun changes the Messages reader, and then macOS asks each user for
+      # its permission again. So a person decides when.
+      - dependency-name: "@oven/*"
       - dependency-name: "@types/bun"
         update-types:
           - version-update:semver-major

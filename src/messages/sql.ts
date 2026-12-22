@@ -7,17 +7,18 @@
 // since 2001-01-01 UTC. Rows written before macOS 10.13 hold seconds, told
 // apart at 1,000,000,000,000.
 
-/** What each connection is told before it reads: refuse every write, keep
- * temporary tables in memory so that no text reaches a temporary file, and wait
- * two seconds while Messages holds a lock. */
+/** What each connection is told before it reads: refuse every write, and keep
+ * temporary tables in memory so that no text reaches a temporary file. */
 export const SETTINGS = [
   "PRAGMA query_only = 1",
   "PRAGMA temp_store = MEMORY",
-  "PRAGMA busy_timeout = 2000",
 ] as const;
 
 /** Whether `query_only` is on. */
 export const QUERY_ONLY = "PRAGMA query_only";
+
+/** How the database stores a text. */
+export const ENCODING = "PRAGMA encoding";
 
 /** Whether the database opens and its `message` table reads. */
 export const PROBE = "SELECT 1 FROM message LIMIT 1";
