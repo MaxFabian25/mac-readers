@@ -32,7 +32,7 @@ You ask your agent: "Is anything in the way of dinner on Thursday?" It calls `re
 
 ## Install
 
-You need macOS 14.4 or later, [Bun](https://bun.sh) 1.5.0 or later, [Rust](https://rustup.rs) and Apple's command line tools (`xcode-select --install`). The readers are built on your own Mac, so you can read what you run. They are written in Rust, except for the part that reads your messages, which is written in TypeScript with [Effect](https://effect.website).
+You need macOS 14.4 or later, [Bun](https://bun.sh) 1.5.0 or later, [Rust](https://rustup.rs) and Apple's command line tools (`xcode-select --install`). The readers are built on your own Mac from code that you can read. They are written in Rust, except for the part that reads your messages, which is written in TypeScript with [Effect](https://effect.website). Only Bun's own part of that program comes ready-made, and its checksum is pinned in `bun.lock`.
 
 1. Download, build and start the readers. The installer checks with GitHub that your copy matches the `tested` branch, which advances after all the checks pass. Leave out the readers you don't want:
 
