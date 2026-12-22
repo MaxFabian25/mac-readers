@@ -1,0 +1,92 @@
+// The finished, signed Messages reader in a home of its own. It is the only
+// reader that a test may start, because the others ask macOS for a permission.
+import { expect } from "bun:test";
+import * as fs from "node:fs";
+import { connect } from "node:net";
+import { BUILT } from "../src/install.ts";
+import { ENGINE, pathsIn } from "../src/readers.ts";
+import { readBody } from "./chat-db.ts";
+import { test as temporary } from "./fakes.ts";
+
+/** `bun run check build` makes both: the program that holds the permission, and
+ * the one that it starts. */
+export const PROGRAM = `${BUILT}/mac-readers-messages`;
+export const ENGINE_PROGRAM = `${BUILT}/${ENGINE}`;
+
+/** The made-up database of the reader in `home`. */
+export const databaseIn = (home: string) => `${home}/Library/Messages/chat.db`;
+
+/** Sends `request` as it is to `socket` and gives all that comes back. */
+export const send = (socket: string, request: string) => {
+  const { promise, resolve, reject } = Promise.withResolvers<string>();
+  let reply = "";
+  const client = connect(socket, () => client.write(request));
+  client.setEncoding("utf8");
+  client.on("data", (part: string) => {
+    reply += part;
+  });
+  client.on("end", () => resolve(reply));
+  client.on("error", reject);
+  return promise;
+};
+
+export const request = (line: string) =>
+  `${line} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n`;
+
+/** What another program prints, such as one of macOS that looks at a reader. */
+export const output = async (...command: ReadonlyArray<string>) => {
+  const child = Bun.spawn([...command], { stdout: "pipe", stderr: "ignore" });
+  return (await new Response(child.stdout).text()).trim();
+};
+
+/** Starts the reader with `env` and nothing else in its environment. */
+export const startReader = ({
+  home = temporary.home,
+  env = {},
+  command = [PROGRAM],
+}: {
+  home?: string;
+  env?: Record<string, string>;
+  command?: Array<string>;
+} = {}) => {
+  expect(fs.existsSync(PROGRAM), "run `bun run check build` first").toBe(true);
+  const socket = pathsIn(home).socket("messages");
+  const logged = `${home}/log`;
+  const log = () => fs.readFileSync(logged, "utf8");
+  // That of an earlier one would say that this one listens.
+  fs.rmSync(logged, { force: true });
+  const child = Bun.spawn(command, {
+    cwd: home,
+    env: { HOME: home, ...env },
+    stdout: Bun.file(`${home}/output`),
+    stderr: Bun.file(logged),
+  });
+  return {
+    child,
+    socket,
+    log,
+    output: () => fs.readFileSync(`${home}/output`, "utf8"),
+    /** The process that reads. The one that was started only starts it. */
+    engine: async () =>
+      Number(await output("/usr/bin/pgrep", "-P", String(child.pid))),
+    /** Whether it answers, once it does or has ended. Right after a build, the
+     * first start of a program takes seconds. */
+    starts: async () => {
+      while (child.exitCode === null && child.signalCode === null) {
+        if (fs.existsSync(logged) && log().includes("listening on")) {
+          return true;
+        }
+        await Bun.sleep(10);
+      }
+      return false;
+    },
+    get: async (path: string) => {
+      const reply = await fetch(`http://localhost${path}`, { unix: socket });
+      return { status: reply.status, body: readBody(await reply.text()) };
+    },
+    [Symbol.asyncDispose]: async () => {
+      child.kill("SIGKILL");
+      await child.exited;
+    },
+  };
+};

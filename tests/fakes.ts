@@ -8,6 +8,7 @@ import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { TestConsole } from "effect/testing";
 import { Launchd } from "../src/launchd.ts";
+import { Protection } from "../src/protection.ts";
 import { Home, pathsIn } from "../src/readers.ts";
 import type { Reader } from "../src/readers.ts";
 
@@ -112,6 +113,10 @@ const fakeLaunchd = Layer.succeed(Launchd, {
     }),
 });
 
+/** Finds every protection in place. A test of the real check is in
+ * messages-reader.test.ts. */
+const fakeProtection = Layer.succeed(Protection, { check: () => Effect.void });
+
 /** Starts no program. It writes each command down in `ran` and lets it end
  * with the exit code that `codeOf` gives. */
 export const fakeSpawner = (
@@ -124,7 +129,14 @@ export const fakeSpawner = (
     ChildProcessSpawner.make((command) =>
       Effect.sync(() => {
         const words = ChildProcess.isStandardCommand(command)
-          ? [command.command, ...command.args.map(String)]
+          ? [
+              ...Object.entries(command.options.env ?? {}).flatMap(
+                ([name, value]) =>
+                  typeof value === "string" ? [`${name}=${value}`] : [],
+              ),
+              command.command,
+              ...command.args.map(String),
+            ]
           : [];
         ran.push(words.join(" "));
         return ChildProcessSpawner.makeHandle({
@@ -136,7 +148,7 @@ export const fakeSpawner = (
           stdin: Sink.drain,
           stdout: Stream.make(Buffer.from(outputOf(words))),
           stderr: Stream.empty,
-          all: Stream.empty,
+          all: Stream.make(Buffer.from(outputOf(words))),
           getInputFd: () => Sink.drain,
           getOutputFd: () => Stream.empty,
           unref: Effect.succeed(Effect.void),
@@ -149,6 +161,7 @@ const services = Layer.mergeAll(
   BunServices.layer,
   FetchHttpClient.layer,
   fakeLaunchd,
+  fakeProtection,
   TestConsole.layer,
 );
 

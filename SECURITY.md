@@ -29,7 +29,7 @@ It can't see or stop the agent's other tools. An agent with email, a browser or 
 
 ### The company behind the model gets your data
 
-An agent sends what it reads to the company that runs its model. That company's terms decide what happens to it. Your agent app may also keep it in its own history on your Mac. mac-readers itself sends nothing anywhere. Bun, which the command is built with, reports its own crashes to its makers, and mac-readers switches that off.
+An agent sends what it reads to the company that runs its model. That company's terms decide what happens to it. Your agent app may also keep it in its own history on your Mac. mac-readers itself sends nothing anywhere. Bun, which the command and the Messages reader are built with, reports its own crashes to its makers. mac-readers switches that off in the command. In the Messages reader the sandbox stops it, because it lets Bun start no program and reach no network.
 
 ### Another program on your Mac uses the readers
 
@@ -45,19 +45,26 @@ macOS ties a permission to the exact program that you allowed. If something repl
 
 The readers are signed so that macOS doesn't load another program's code into them or let a debugger attach. This needs System Integrity Protection, which every Mac has on unless someone switched it off. `csrutil status` shows it.
 
+The Messages reader is two programs. Bun obeys the settings of whoever starts it before any code of a program made with it runs, so such a program must not hold a permission:
+
+- `mac-readers-messages` is a small program in Rust. It holds the permission, reads nothing and starts the other one, which macOS then lets read what the first may read. It passes on no setting, no argument and no open file but the log.
+- `mac-readers-messages-engine` is made with Bun and reads the messages. It is in the sandbox before its first instruction. The first program holds its hash. macOS starts no other program in its place, also with `--sign`, and the first program looks for itself and ends any other one. Started without the first program, it has no permission.
+
+This needs macOS 14.4 or later, and System Integrity Protection too: while that is off, macOS checks no hash and only the first program does. Before the installer puts a new Messages reader in place, it tries this with a made-up database, and it installs nothing if one part fails. It leaves out three things: the permission itself, whether an open file is passed on, and which of the two ended a wrong program. The tests in this repository check the last two. Each installation leaves one macOS crash report named after the engine, because the installer starts a wrong program on purpose. The report holds nothing from your messages.
+
 A program that runs under your account can replace a reader's socket with its own. It gets no permission and none of your data that way, but your agent would take its answers for yours. mac-readers doesn't notice this.
 
 ### A mistake in mac-readers itself
 
 Three layers stand behind the promise that it only reads:
 
-1. **The code.** A test lists every call that the readers make to Apple's frameworks and to the Messages database. One more call fails the test.
-2. **The built programs.** A check lists the frameworks, calls and permissions in each finished program.
+1. **The code.** Tests list every call that the readers make to Apple's frameworks, and every statement that the Messages reader gives its database. One more fails a test. The Messages reader also tells SQLite to refuse every statement that does more than read.
+2. **The built programs.** A check lists the frameworks, calls and permissions in each finished program. For the Messages reader, a test also starts the finished program and asks macOS what it may do: with files, with other programs, on the network and with each service that macOS lists at that moment.
 3. **macOS.** Each reader puts itself in a sandbox, which macOS enforces, before it reads anything. If macOS refuses the sandbox, the reader stops.
 
 What the sandbox closes depends on the reader:
 
-- **Messages:** everything is closed except reading the Messages database and using the lock file beside it. The reader can't open, list or look at another file, reach a network, start a program or talk to another service of macOS.
+- **Messages:** everything is closed except reading the Messages database and using the lock file beside it. The reader can't open or look at another file, reach a network, start another program or talk to a service of macOS. Two harmless things are open because Bun needs them to start: the list of folders at the top of the disk, such as `Users`, and facts about the Mac's hardware. The program that holds the permission may do nothing at all once the other one runs.
 - **Calendar, Reminders and Contacts:** Apple's frameworks use services of macOS that Apple doesn't list, so these rules can't start from "everything is closed". They name what is closed:
   - the network, and every other program's socket
   - looking up names on the internet, and downloads that macOS does for a program. That includes proxy scripts, which are small files that tell a program how to reach the internet
@@ -73,7 +80,7 @@ Two things stay open for those three readers:
 
 ### The code that you download
 
-The readers are built on your Mac from this repository and from Rust packages whose versions and checksums are in `Cargo.lock`. The command is built from Effect, whose version is in `bun.lock`. Nothing is downloaded after the installation, and mac-readers doesn't update itself.
+The readers are built on your Mac from this repository and from Rust packages whose versions and checksums are in `Cargo.lock`. The Messages reader also holds Effect and parts of Bun, whose versions and checksums are in `bun.lock`. The command is built from Effect with the Bun that is on your Mac. Nothing is downloaded after the installation, and mac-readers doesn't update itself.
 
 ## What ends up in a log
 
@@ -82,7 +89,8 @@ Each reader writes a log in `~/.mac-readers/logs`, in a folder that only your ac
 ## Check it yourself
 
 - `strings ~/.mac-readers/bin/mac-readers-calendar | grep -E '^[a-z][A-Za-z0-9:]*:$'` shows the calls that the program can make to Apple's frameworks. Those that save or remove something would start with `save` or `remove`. For Contacts, the call that changes something is `executeSaveRequest:`.
-- `otool -L ~/.mac-readers/bin/mac-readers-messages` shows the system libraries a reader uses.
+- `otool -L ~/.mac-readers/bin/mac-readers-messages` shows the system libraries a reader uses. Add `-engine` for the part of the Messages reader that is made with Bun. When that reads, it also loads SQLite, which is part of macOS.
+- `ps -Eww -o command= -p "$(pgrep -f messages-engine)"` shows the arguments and settings that this part was started with, while it runs. It prints the program's name and nothing else.
 - `codesign -d --entitlements - ~/.mac-readers/bin/mac-readers-contacts` shows what a reader's signature lets it ask macOS for. Calendar and Contacts each name their own app, and the other two name nothing.
 - `lsof -nP -i -a -c mac-readers` shows the readers' internet connections. It prints nothing.
 - `bun run check faults` puts mistakes in a copy of the code, such as a call that saves an event or a message text in the log, and shows that a check catches each one.

@@ -37,7 +37,9 @@ export const affected = (checks: ReadonlyArray<string>) => {
     return ["rust-format", "rust-lint", "format", "types", "lint", "audit"];
   }
   if (
-    code.every((path) => /^(?:src\/[\w-]+|tests\/[\w-]+\.test)\.ts$/.test(path))
+    code.every((path) =>
+      /^(?:src\/(?:messages\/)?[\w-]+|tests\/[\w-]+\.test)\.ts$/.test(path),
+    )
   ) {
     return checks.filter((check) => check !== "rust-test");
   }

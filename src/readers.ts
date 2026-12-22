@@ -1,5 +1,5 @@
-// The four readers and where their files are. The Rust side names the same
-// folder and sockets in crates/service/src/lib.rs.
+// The four readers and where their files are. crates/service/src/lib.rs and
+// crates/messages/src/main.rs name the same folder and sockets.
 import { homedir } from "node:os";
 import { Context, Schema } from "effect";
 
@@ -26,6 +26,9 @@ export const APPS: Readonly<
 export const labelOf = (reader: Reader) =>
   `dev.maximilianfabian.mac-readers.${reader}`;
 
+/** The Effect program that the Messages reader starts, in the same folder. */
+export const ENGINE = "mac-readers-messages-engine";
+
 /** Everything is under the home folder. Tests use a temporary one. */
 export class Home extends Context.Reference<string>("mac-readers/Home", {
   defaultValue: homedir,
@@ -41,6 +44,7 @@ export const pathsIn = (home: string) => {
     agents: `${home}/Library/LaunchAgents`,
     command: `${folder}/bin/mac-readers`,
     binary: (reader: Reader) => `${folder}/bin/mac-readers-${reader}`,
+    engine: `${folder}/bin/${ENGINE}`,
     socket: (reader: Reader) => `${folder}/run/${reader}.sock`,
     log: (reader: Reader) => `${folder}/logs/${reader}.log`,
     agent: (reader: Reader) =>

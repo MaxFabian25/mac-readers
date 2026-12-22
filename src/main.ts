@@ -8,6 +8,7 @@ import { version } from "../package.json";
 import { doctor } from "./doctor.ts";
 import { build, install, uninstall } from "./install.ts";
 import { Launchd } from "./launchd.ts";
+import { Protection } from "./protection.ts";
 import { Home, pathsIn, READERS } from "./readers.ts";
 import type { Reader } from "./readers.ts";
 import { INSTRUCTIONS, toolsFor } from "./tools.ts";
@@ -122,9 +123,14 @@ const command = Command.make("mac-readers").pipe(
       ({ readers }) =>
         plainly(uninstall(readers.length === 0 ? READERS : readers)),
     ).pipe(Command.withDescription("Stop and remove the readers.")),
-    Command.make("build", {}, () => plainly(build(READERS, "-"))).pipe(
+    Command.make(
+      "build",
+      { readers: readers(0, "The readers to build. Without any, all.") },
+      ({ readers }) =>
+        plainly(build(readers.length === 0 ? READERS : readers, "-")),
+    ).pipe(
       Command.withDescription(
-        "Build every program without installing it, for the checks.",
+        "Build the programs without installing them, for the checks.",
       ),
     ),
   ]),
@@ -133,7 +139,8 @@ const command = Command.make("mac-readers").pipe(
 BunRuntime.runMain(
   Command.run(command, { version }).pipe(
     Effect.provide(
-      Layer.mergeAll(Launchd.layer, FetchHttpClient.layer).pipe(
+      Layer.mergeAll(Launchd.layer, Protection.layer).pipe(
+        Layer.provideMerge(FetchHttpClient.layer),
         Layer.provideMerge(BunServices.layer),
       ),
     ),

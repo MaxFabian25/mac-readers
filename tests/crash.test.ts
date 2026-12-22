@@ -1,15 +1,19 @@
-// What the compiled command does when it crashes. macOS writes a report of its
-// own about each crash to ~/Library/Logs/DiagnosticReports, so this is the only
-// file that crashes anything, and it does so twice.
+// What the compiled command and the Messages reader do when they crash. macOS
+// writes a report of its own about each crash to
+// ~/Library/Logs/DiagnosticReports, so only this file crashes anything, three
+// times. The check of the Messages reader adds one, when macOS ends an engine that
+// is not the right one.
 import { expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { compile } from "../src/install.ts";
+import { chatDb } from "./chat-db.ts";
 import {
   fakeReader,
   run,
   test as temporary,
   useTemporaryHome,
 } from "./fakes.ts";
+import { databaseIn, startReader } from "./reader.ts";
 
 useTemporaryHome();
 
@@ -24,8 +28,27 @@ const HELLO = {
   },
 };
 
+/** Makes a stand-in for curl, the program that Bun sends its reports with. */
+const standIn = () => {
+  const folder = `${temporary.home}/path`;
+  const called = `${temporary.home}/curl-ran`;
+  fs.rmSync(called, { force: true });
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(`${folder}/curl`, `#!/bin/sh\n: > "${called}"\n`, {
+    mode: 0o755,
+  });
+  /** Bun starts curl as it ends and does not wait for it. */
+  const ranWithin = async (seconds: number) => {
+    for (let left = seconds * 20; left > 0 && !fs.existsSync(called); left--) {
+      await Bun.sleep(50);
+    }
+    return fs.existsSync(called);
+  };
+  return { folder, ranWithin };
+};
+
 /** Compiles and starts a program, crashes it once it has printed something,
- * and says whether it then started curl within `seconds`. A stand-in for curl
+ * and says whether it then started curl within `seconds`. The stand-in for curl
  * is the only program it can find. */
 const reportsCrash = async (
   seconds: number,
@@ -34,13 +57,7 @@ const reportsCrash = async (
 ) => {
   const program = `${temporary.home}/program`;
   await run(compile(program, source));
-  const folder = `${temporary.home}/path`;
-  const called = `${temporary.home}/curl-ran`;
-  fs.rmSync(called, { force: true });
-  fs.mkdirSync(folder, { recursive: true });
-  fs.writeFileSync(`${folder}/curl`, `#!/bin/sh\n: > "${called}"\n`, {
-    mode: 0o755,
-  });
+  const { folder, ranWithin } = standIn();
   const ran = Bun.spawn([program, ...args], {
     env: { HOME: temporary.home, PATH: folder },
     stdin: "pipe",
@@ -51,11 +68,7 @@ const reportsCrash = async (
   await ran.stdout.getReader().read();
   ran.kill("SIGSEGV");
   await ran.exited;
-  // Bun starts curl as it ends and does not wait for it.
-  for (let left = seconds * 20; left > 0 && !fs.existsSync(called); left--) {
-    await Bun.sleep(50);
-  }
-  return fs.existsSync(called);
+  return ranWithin(seconds);
 };
 
 test("the command reports no crash to anyone", async () => {
@@ -65,4 +78,29 @@ test("the command reports no crash to anyone", async () => {
   fs.writeFileSync(other, 'console.log("up"); setInterval(() => {}, 1000);');
   expect(await reportsCrash(20, other)).toBe(true);
   expect(await reportsCrash(3, undefined, "mcp")).toBe(false);
+}, 60_000);
+
+// Here the engine crashes, which is the part that is made with Bun. Its sandbox
+// lets it start no program.
+test("the Messages reader reports no crash to anyone, and writes down only that it ended", async () => {
+  const file = chatDb(databaseIn(temporary.home));
+  file.handle(1, "+12025550101");
+  file.chat(1);
+  file.add({ id: 1, chat: 1, text: "A made-up dinner" });
+  const { folder, ranWithin } = standIn();
+  await using reader = startReader({
+    env: { PATH: folder, BUN_ENABLE_CRASH_REPORTING: "1" },
+  });
+  expect(await reader.starts()).toBe(true);
+  const { body } = await reader.get("/v1/texts?conversation=1");
+  expect(body.texts?.[0]?.text).toBe("A made-up dinner");
+  process.kill(await reader.engine(), "SIGSEGV");
+  expect(await reader.child.exited).toBe(1);
+  expect(await ranWithin(3)).toBe(false);
+  expect(reader.output() + reader.log()).toBe(
+    `messages: listening on ${fs.realpathSync(temporary.home)}/.mac-readers/run/messages.sock
+messages: GET /v1/texts 200
+messages: the engine ended: signal: 11 (SIGSEGV)
+`,
+  );
 }, 60_000);

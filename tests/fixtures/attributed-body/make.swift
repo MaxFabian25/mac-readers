@@ -1,8 +1,8 @@
-// Writes the attributedBody fixtures that crates/message-text/tests/typedstream.rs
+// Writes the attributedBody fixtures that tests/message-text.test.ts
 // decodes: NSArchiver archives of NSAttributedStrings with synthetic text, the
 // format Messages stores in message.attributedBody. It reads no Messages data.
 // Run on a Mac from the repository root:
-//   swift crates/message-text/tests/fixtures/attributed-body/make.swift crates/message-text/tests/fixtures/attributed-body
+//   swift tests/fixtures/attributed-body/make.swift tests/fixtures/attributed-body
 import Foundation
 
 let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)

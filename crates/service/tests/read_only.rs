@@ -2,9 +2,10 @@
 //! complete: a new call, log line, dependency or permission fails here until
 //! someone adds it to the list, where a reviewer sees it.
 //!
-//! The sandbox (`sandbox.rs`), the Messages reader's own binary
-//! (`crates/messages/tests/binary.rs`) and the release binaries
-//! (`scripts/check-binaries.ts`) check the same promises from the outside.
+//! The sandbox (`sandbox.rs`) and the release binaries
+//! (`scripts/check-binaries.ts`) check the same promises from the outside. Of the
+//! Messages reader only the gate is here. `tests/messages-*.test.ts` test its
+//! engine, and the two together.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -161,21 +162,18 @@ fn compare(what: &str, found: &BTreeSet<String>, expected: &BTreeSet<String>) {
 /// Names from Rust, its libraries and this repository that the files below use.
 /// None of them reads or changes personal data.
 const PLAIN: &str = "
-    Access AnyObject Attachment Bool Calendar CalendarSource Cancelled
-    Completion Cursor Date Denied Due Duration Email Error Fetch Frameworks
-    Granted Handle Inside Limited MessageSource Month NameSource OffsetDateTime Page Path
-    PathBuf Phone ProtocolObject RawConversation RawEvent RawName RawReminder
-    RawStatus RawText RawThread RcBlock ReadFailed Reminder ReminderSource
-    Result Retained Text UNIX_EPOCH Unset Window action after and_then as_bool
-    as_deref as_encoded_bytes as_os_str as_ptr as_ref as_seconds_f64 at
+    Access AnyObject Bool Calendar CalendarSource Cancelled Completion Date
+    Denied Due Duration Email Fetch Frameworks
+    Granted Handle Inside Limited Month
+    NameSource OffsetDateTime Phone ProtocolObject RawEvent RawName RawReminder
+    RawStatus RcBlock ReadFailed Reminder ReminderSource Retained UNIX_EPOCH
+    Unset Window and_then as_bool as_deref as_ptr as_ref as_seconds_f64
     autoreleasepool block2 checked_add checked_seconds_f64 clone collect
-    completion copy crate cursor day deliver eprintln! fetch_bounds
-    filter filter_map format! from from_calendar_date from_ref from_secs
-    from_slice from_str from_utf8 get http id into_event is_ascii_alphanumeric
-    is_empty is_none is_some iter mac_readers_service map map_err map_or_else matches!
-    model new objc2 ok ok_or or path push rc request_store routes runtime
-    sandbox since sql starts_with std take time to_owned to_string to_vec transpose
-    try_from types unwrap_or
+    completion copy crate day deliver eprintln! fetch_bounds filter_map
+    from_calendar_date from_ref from_slice from_str http into_event is_none
+    is_some iter mac_readers_service map map_or_else model new objc2 ok ok_or
+    push rc request_store routes runtime sandbox std take time to_string
+    try_from
 ";
 
 /// Apple's calls and types, with nothing that saves, removes or commits.
@@ -218,16 +216,6 @@ const CONTACTS: &str = "
     predicateForContactsMatchingPhoneNumber ptr
     requestAccessForEntityType_completionHandler retain setPredicate
 ";
-/// SQLite's, with nothing that runs a statement for its effect.
-const MESSAGES: &str = "
-    ALL ATTACHMENTS Allow AuthAction AuthContext Authorization Blob
-    CONVERSATION CONVERSATIONS Connection Deny Failed Function Integer Null
-    OpenFlags PARTICIPANTS PROBE Read Real Recursive Row SQLITE_OPEN_NO_MUTEX
-    SQLITE_OPEN_READ_ONLY SQLITE_OPEN_URI SchemaChanged Select SqlInputError
-    SqliteFailure TEXTS ValueRef authorizer busy_timeout exists get_ref hooks
-    next open_with_flags params params! pragma_query_value pragma_update
-    prepare query_map rusqlite try_exists
-";
 
 #[test]
 fn the_files_that_reach_personal_data_make_only_the_listed_calls() -> TestResult {
@@ -237,7 +225,6 @@ fn the_files_that_reach_personal_data_make_only_the_listed_calls() -> TestResult
         ("calendar/src/eventkit.rs", CALENDAR),
         ("reminders/src/eventkit.rs", REMINDERS),
         ("contacts/src/contacts_kit.rs", CONTACTS),
-        ("messages/src/store.rs", MESSAGES),
     ] {
         let source = sources.get(file).ok_or(file)?;
         let found = reached(&code_of(source));
@@ -251,29 +238,42 @@ fn the_files_that_reach_personal_data_make_only_the_listed_calls() -> TestResult
     Ok(())
 }
 
-/// Other repositories build this crate into their own readers, so the whole
-/// crate is held to one list. It works on the bytes it is given and reaches
-/// nothing else.
-const MESSAGE_TEXT: &str = "
-    Code Other Person Sender Unreadable User all and_then any as_bytes at
-    bytes chars chunk_by codes collect contains count decode ends_with
-    enumerate filter from from_le_bytes from_utf8 get holds_code
-    is_alphanumeric is_ascii is_ascii_alphanumeric is_ascii_digit
-    is_ascii_lowercase is_ascii_uppercase is_empty is_none_or is_some_and
-    is_whitespace iter len length map match_indices new next_back ok ok_or
-    or_else position replace sender_of split split_first split_once
-    strip_prefix to_lowercase to_vec trim try_from try_into unwrap_or windows
+/// The gate of the Messages reader holds Full Disk Access, so the whole of it is
+/// held to one list. Of files it touches the private folder and socket, and
+/// `Library/Messages/chat.db` is only a name to it.
+const GATE: &str = "
+    AlreadyExists AsRawFd CStr CString Child Command CommandExt
+    ConnectionRefused DATABASE_IN_HOME Database DirBuilder DirBuilderExt EPERM
+    Error ErrorKind ExitCode FAILURE FOLDER_IN_HOME FdFlags FileTypeExt HasAcl
+    InUse Io ListenError MetadataExt Needs NoFolder NotAFolder NotASocket
+    NotFound OpenToOthers OsStrExt OwnedFd Path PathBuf Permissions
+    PermissionsExt Result Stdio UnixListener UnixStream Write WrongOwner
+    and_then arg as_bytes as_mut_ptr as_os_str as_ptr as_raw as_raw_fd as_ref at bind
+    c_int c_short c_uint c_void canonicalize cast cast_mut clone code collect concat
+    connect contains create create_dir_all current_dir current_exe default display
+    empty enter env eprintln! fcntl_dupfd_cloexec fcntl_setfd fd ffi file_type
+    find format! from_mode from_raw_os_error from_str_radix fs get geteuid
+    home_dir id into_iter io is_dir is_socket join kill kind len listen
+    log_location_only mac_readers_service map map_err mode net new null
+    null_mut ok ok_or ok_or_else option_env! os other output panic parent path
+    piped posix_spawn posix_spawn_file_actions_adddup2
+    posix_spawn_file_actions_init posix_spawn_file_actions_t
+    posix_spawnattr_init posix_spawnattr_setflags posix_spawnattr_t pre_exec
+    process ptr remove_file replace rules sandbox self set_permissions socket
+    spawn start status std stdin stdout step_by success symlink_metadata take
+    then_some to_owned to_string to_string_lossy trim_ascii_end try_from try_into uid unix
+    unwrap_or_else wait with_file_name write_all
 ";
 
 #[test]
-fn the_message_text_crate_uses_only_the_listed_names() -> TestResult {
+fn the_gate_of_the_messages_reader_uses_only_the_listed_names() -> TestResult {
     let mut found = BTreeSet::new();
     for (file, source) in sources()? {
-        if file.starts_with("message-text/") {
+        if file.starts_with("messages/") {
             found.append(&mut reached(&code_of(&source)));
         }
     }
-    compare("message-text", &found, &listed(MESSAGE_TEXT));
+    compare("the gate", &found, &listed(GATE));
     Ok(())
 }
 
@@ -286,24 +286,51 @@ fn only_the_listed_files_leave_plain_rust() -> TestResult {
         "contacts/src/contacts_kit.rs",
         "reminders/src/eventkit.rs",
     ];
-    let unsafe_files = [&frameworks[..], &["service/src/sandbox.rs"]].concat();
-    let rules: [(&[&str], &[&str]); 10] = [
-        // `start` is the one way to a socket, and it enters the sandbox.
+    let unsafe_files = [
+        &frameworks[..],
+        &["messages/src/engine.rs", "service/src/sandbox.rs"],
+    ]
+    .concat();
+    let sockets = ["messages/src/socket.rs", "service/src/socket.rs"];
+    let rules: [(&[&str], &[&str]); 9] = [
+        // `start` is the one way to a socket, and it enters the sandbox. The gate
+        // hands its socket to an engine that is in the sandbox.
         (
             &["listen"],
-            &["service/src/lib.rs", "service/src/socket.rs"],
+            &[
+                "messages/src/main.rs",
+                "messages/src/socket.rs",
+                "service/src/lib.rs",
+                "service/src/socket.rs",
+            ],
         ),
         (&["unsafe", "unsafe_code"], &unsafe_files),
         (
             &["objc2", "block2", "objc2_event_kit", "objc2_contacts"],
             &frameworks,
         ),
-        (&["rusqlite"], &["messages/src/store.rs"]),
-        (&["extern"], &["service/src/sandbox.rs"]),
-        (&["Command"], &["service/src/socket.rs"]),
-        (&["UnixListener", "UnixStream"], &["service/src/socket.rs"]),
-        (&["fs"], &["service/src/socket.rs"]),
-        (&["net", "from_listener"], &["service/src/socket.rs"]),
+        (
+            &["extern"],
+            &["messages/src/engine.rs", "service/src/sandbox.rs"],
+        ),
+        (&["libc"], &["messages/src/engine.rs"]),
+        (
+            &["Command"],
+            &[
+                "messages/src/engine.rs",
+                "messages/src/socket.rs",
+                "service/src/socket.rs",
+            ],
+        ),
+        (
+            &["UnixListener", "UnixStream", "net", "from_listener"],
+            &[
+                "messages/src/engine.rs",
+                "messages/src/socket.rs",
+                "service/src/socket.rs",
+            ],
+        ),
+        (&["fs"], &sockets),
         (
             &[
                 "TcpListener",
@@ -323,7 +350,6 @@ fn only_the_listed_files_leave_plain_rust() -> TestResult {
                 "global_asm",
                 "no_mangle",
                 "link",
-                "libc",
                 "msg_send",
                 "dlopen",
             ],
@@ -377,6 +403,10 @@ fn the_log_lines_are_the_listed_ones() -> TestResult {
 const LOG_LINES: &[&str] = &[
     r#"calendar/src/eventkit.rs "calendar: access granted: {}", granted.as_bool("#,
     r#"contacts/src/contacts_kit.rs "contacts: access granted: {}", granted.as_bool("#,
+    r#"messages/src/engine.rs "messages: will not start: {error}""#,
+    r#"messages/src/main.rs "messages: listening on {}", path.display("#,
+    r#"messages/src/main.rs "messages: the engine ended: {ended}""#,
+    r#"messages/src/main.rs "messages: will not start: {reason}""#,
     r#"reminders/src/eventkit.rs "reminders: access granted: {}", granted.as_bool("#,
     r#"service/src/http.rs "{reader}: could not send the reply: {error}""#,
     r#"service/src/http.rs "{reader}: GET {path} {}", reply.status"#,
@@ -417,8 +447,7 @@ fn each_crate_has_only_the_listed_dependencies() -> TestResult {
     let expected = [
         "mac-readers-calendar: block2 mac-readers-service objc2 objc2-event-kit objc2-foundation serde time",
         "mac-readers-contacts: block2 mac-readers-service objc2 objc2-contacts objc2-foundation serde",
-        "mac-readers-message-text: ",
-        "mac-readers-messages: mac-readers-message-text mac-readers-service rusqlite serde thiserror time",
+        "mac-readers-messages: libc mac-readers-service rustix",
         "mac-readers-reminders: block2 mac-readers-service objc2 objc2-event-kit objc2-foundation serde time",
         "mac-readers-service: rustix serde serde_json thiserror time tiny_http",
     ];

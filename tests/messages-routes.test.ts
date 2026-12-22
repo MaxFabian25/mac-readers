@@ -1,0 +1,493 @@
+// The Messages reader's routes on a made-up database: what each reply holds,
+// what it leaves out, how pages follow each other, and which requests are
+// refused before anything is read.
+import { beforeEach, describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import { Effect } from "effect";
+import { MAX_CONVERSATIONS, MAX_TEXTS } from "../src/messages/routes.ts";
+import { Messages, messagesAt } from "../src/messages/store.ts";
+import { archive, ask, chatDb, DAY, get, ns, readBody } from "./chat-db.ts";
+import type { ChatDb } from "./chat-db.ts";
+import { test as temporary, useTemporaryHome } from "./fakes.ts";
+
+useTemporaryHome();
+
+let file: ChatDb;
+const reply = (url: string) => get(file.path, url);
+const idsOf = (rows: ReadonlyArray<{ readonly id: number }> = []) =>
+  rows.map(({ id }) => id);
+
+/** A person, a short code and a bank's named sender, each in a direct
+ * conversation, and a named group with the person and the short code. */
+beforeEach(() => {
+  file = chatDb(`${temporary.home}/chat.db`);
+  file.handle(1, "+12025550101");
+  file.handle(2, "1272");
+  file.handle(3, "Example Bank");
+  file.handle(4, "someone@example.invalid");
+  file.chat(1, { handles: [1] });
+  file.chat(2, { list: 1, handles: [2] });
+  file.chat(3, { list: 2, handles: [3] });
+  file.chat(4, { name: "Made-up group", handles: [1, 2] });
+  file.chat(5, { handles: [4] });
+});
+
+/** An example reply that the tools' tests serve too, so that both sides agree
+ * on every field. */
+const example = (name: string) =>
+  readBody(fs.readFileSync(`${import.meta.dir}/replies/${name}.json`, "utf8"));
+
+const textOf = async (conversation: number, id: number) => {
+  const { body } = await reply(
+    `/v1/texts?conversation=${conversation}&filtered=true`,
+  );
+  const found = body.texts?.find((text) => text.id === id);
+  if (found === undefined) {
+    throw new Error(`text ${id} is not served`);
+  }
+  return found;
+};
+
+describe("what is served", () => {
+  test("health says whether the database reads", async () => {
+    expect(await reply("/v1/health")).toEqual({
+      status: 200,
+      body: { version: 1, reader: "messages", access: "granted" },
+    });
+  });
+
+  test("filtered and blocked conversations are served only on request", async () => {
+    const path = `${temporary.home}/lists.db`;
+    const lists = chatDb(path);
+    lists.handle(1, "+12025550101");
+    for (const [id, list, blocked] of [
+      [1, 0, false],
+      [2, 1, false],
+      [3, 2, false],
+      [4, 2, true],
+      [5, 7, false],
+      [6, 0, true],
+    ] as const) {
+      lists.chat(id, { list, blocked });
+      lists.add({ id, chat: id });
+    }
+    for (const asked of ["", "?filtered=false"]) {
+      const { body } = await get(path, `/v1/conversations${asked}`);
+      expect(idsOf(body.conversations)).toEqual([1]);
+    }
+    const { body } = await get(path, "/v1/conversations?filtered=true");
+    expect(
+      body.conversations?.map(({ id, list, blocked }) => [id, list, blocked]),
+    ).toEqual([
+      [6, "main", true],
+      [5, "other", false],
+      [4, "junk", true],
+      [3, "junk", false],
+      [2, "unknownSenders", false],
+      [1, "main", false],
+    ]);
+    // Ids count up, so anyone can guess one that the list left out.
+    expect((await get(path, "/v1/texts?conversation=1")).status).toBe(200);
+    for (const id of [2, 3, 4, 5, 6]) {
+      const url = `/v1/texts?conversation=${id}`;
+      for (const asked of ["", "&filtered=false"]) {
+        const refused = await get(path, url + asked);
+        expect([refused.status, refused.body.error]).toEqual([403, "filtered"]);
+        expect(JSON.stringify(refused.body)).not.toContain("Made-up");
+      }
+      const served = await get(path, `${url}&filtered=true`);
+      expect(idsOf(served.body.texts)).toEqual([id]);
+    }
+  });
+
+  test("a conversation has exactly the planned fields", async () => {
+    file.add({ id: 1, chat: 4, date: ns(DAY), from: 2, service: "SMS" });
+    file.add({ id: 2, chat: 4, date: ns(DAY + 60), service: "rcs" });
+    file.add({ id: 3, chat: 4, date: ns(DAY + 120), from: null });
+    file.add({ id: 4, chat: 1, date: ns(DAY - 60), read: true });
+    const { body } = await reply("/v1/conversations");
+    // Conversation 5 has no texts.
+    expect(idsOf(body.conversations)).toEqual([4, 1]);
+    expect(body).toEqual(example("conversations"));
+  });
+
+  test("a text has exactly the planned fields, and no attachment's place", async () => {
+    file.add({ id: 1, chat: 1, date: ns(DAY), text: "Made-up hello" });
+    file.add({ id: 2, chat: 1, date: ns(DAY + 1), from: null, read: true });
+    for (const [id, name, mime, uti] of [
+      [1, "photo.jpg", "image/jpeg", "public.jpeg"],
+      [2, "other.heic", null, "public.heic"],
+    ] as const) {
+      file.writer.run(
+        "INSERT INTO attachment (ROWID, filename, transfer_name, mime_type, uti) VALUES (?, ?, ?, ?, ?)",
+        [id, `/private/var/made-up/attachment-store/${name}`, name, mime, uti],
+      );
+      file.writer.run("INSERT INTO message_attachment_join VALUES (1, ?)", [
+        id,
+      ]);
+    }
+    const { status, body } = await reply("/v1/texts?conversation=1");
+    expect(status).toBe(200);
+    expect(body).toEqual(example("texts"));
+    expect(JSON.stringify(body)).not.toContain("attachment-store");
+  });
+
+  test("services are named as Messages shows them", async () => {
+    const services = {
+      iMessage: "iMessage",
+      SMS: "SMS",
+      rcs: "RCS",
+      iMessageLite: "satellite",
+      Madrid: "other",
+    };
+    Object.keys(services).forEach((service, at) =>
+      file.add({ id: at + 1, chat: 1, service }),
+    );
+    file.add({ id: 9, chat: 1, service: null });
+    const { body } = await reply("/v1/texts?conversation=1");
+    expect(body.texts?.map(({ service }) => service).reverse()).toEqual([
+      ...Object.values(services),
+      "other",
+    ]);
+  });
+
+  test("recently deleted texts are left out and not counted", async () => {
+    for (const id of [1, 2, 3]) {
+      file.add({ id, chat: 1 });
+    }
+    // Messages unlinks a deleted text. Whether it always does is not documented,
+    // so a text that is still linked must stay out as well.
+    file.writer.run("DELETE FROM chat_message_join WHERE message_id = 2");
+    file.writer.run(
+      "INSERT INTO chat_recoverable_message_join VALUES (1, 2, 1), (1, 3, NULL)",
+    );
+    const { body } = await reply("/v1/texts?conversation=1");
+    expect(idsOf(body.texts)).toEqual([1]);
+    const listed = await reply("/v1/conversations");
+    expect(listed.body.conversations).toMatchObject([
+      { unreadCount: 1, lastTextAt: "2026-12-11T00:00:01.000Z" },
+    ]);
+  });
+
+  test("reactions and group events are not texts", async () => {
+    file.add({ id: 1, chat: 1, date: ns(DAY), service: "SMS" });
+    file.add({ id: 2, chat: 1, date: ns(DAY + 60), associated: 2000 });
+    file.add({ id: 3, chat: 1, date: ns(DAY + 120), itemType: 1, text: null });
+    file.add({
+      id: 4,
+      chat: 1,
+      date: ns(DAY - 60),
+      read: true,
+      associated: null,
+    });
+    const { body } = await reply("/v1/texts?conversation=1");
+    expect(idsOf(body.texts)).toEqual([1, 4]);
+    const listed = await reply("/v1/conversations");
+    expect(listed.body.conversations).toMatchObject([
+      {
+        unreadCount: 1,
+        lastTextAt: "2026-12-11T00:00:00.000Z",
+        service: "SMS",
+      },
+    ]);
+  });
+
+  test("times are UTC from 2001 in seconds or nanoseconds", async () => {
+    file.add({ id: 1, chat: 1, date: 600_000_000n });
+    file.add({ id: 2, chat: 1, date: 600_000_000_000_000_000n });
+    file.add({ id: 3, chat: 1, date: ns(DAY) + 123_456_789n });
+    file.add({ id: 4, chat: 1, date: 0n });
+    // Later than any time that JavaScript's Date can hold to the nanosecond.
+    file.add({ id: 5, chat: 1, date: 2n ** 63n - 1n });
+    const { body } = await reply("/v1/texts?conversation=1");
+    expect(body.texts?.map(({ id, sentAt }) => [id, sentAt])).toEqual([
+      [5, "2293-04-11T23:47:16.854Z"],
+      [3, "2026-12-11T00:00:00.123Z"],
+      [2, "2020-01-06T10:40:00.000Z"],
+      [1, "2020-01-06T10:40:00.000Z"],
+      [4, "2001-01-01T00:00:00.000Z"],
+    ]);
+  });
+
+  test("conversations sort seconds and nanoseconds together", async () => {
+    file.add({ id: 1, chat: 1, date: 600_000_000n });
+    file.add({ id: 2, chat: 2, date: 500_000_000_000_000_000n, from: 2 });
+    const { body } = await reply("/v1/conversations?filtered=true");
+    expect(
+      body.conversations?.map(({ id, lastTextAt }) => [id, lastTextAt]),
+    ).toEqual([
+      [1, "2020-01-06T10:40:00.000Z"],
+      [2, "2016-11-05T00:53:20.000Z"],
+    ]);
+  });
+
+  test("bodies come from the text or the archived attributed body", async () => {
+    file.add({ id: 1, chat: 1, text: null, body: archive("ascii") });
+    file.add({ id: 2, chat: 1, text: null, body: archive("attachment") });
+    file.add({
+      id: 3,
+      chat: 1,
+      text: null,
+      body: archive("ascii").subarray(0, 40),
+    });
+    file.add({ id: 4, chat: 1, text: null });
+    file.add({ id: 5, chat: 1, text: "Look \ufffc here" });
+    const { body } = await reply("/v1/texts?conversation=1");
+    expect(
+      body.texts?.map(({ id, text, textStatus }) => [id, text, textStatus]),
+    ).toEqual([
+      [5, "Look  here", "text"],
+      [4, "", "text"],
+      [3, null, "unreadable"],
+      [2, "Before  after", "text"],
+      [1, "Synthetic fixture text.", "text"],
+    ]);
+  });
+
+  test("a code in an archived body is left out too", async () => {
+    const body = Uint8Array.from(archive("ascii"));
+    const at = Buffer.from(body).indexOf("Synthetic fixture text.");
+    expect(at).toBeGreaterThan(0);
+    body.set(Buffer.from("Kode 482-913 123,56 kr."), at);
+    file.add({ id: 1, chat: 2, from: 2, text: null, body });
+    expect(await textOf(2, 1)).toMatchObject({
+      textStatus: "codeRemoved",
+      text: null,
+      truncated: false,
+    });
+  });
+
+  test("a long text is cut at 4000 characters", async () => {
+    file.add({ id: 1, chat: 1, text: "é".repeat(4_001) });
+    file.add({ id: 2, chat: 1, text: "é".repeat(4_000) });
+    // Each is two of JavaScript's characters, and none may be cut in half.
+    file.add({ id: 3, chat: 1, text: "🎉".repeat(4_001) });
+    expect(await textOf(1, 1)).toMatchObject({
+      text: "é".repeat(4_000),
+      truncated: true,
+    });
+    expect(await textOf(1, 2)).toMatchObject({
+      text: "é".repeat(4_000),
+      truncated: false,
+    });
+    expect(await textOf(1, 3)).toMatchObject({
+      text: "🎉".repeat(4_000),
+      truncated: true,
+    });
+  });
+
+  test("codes are removed by the sender's rule", async () => {
+    const texts: ReadonlyArray<
+      readonly [chat: number, from: number | null, text: string, kept: boolean]
+    > = [
+      [2, 2, "482913 er din kode", false],
+      [2, 2, "Use 48291366 to sign in", false],
+      [3, 3, "Engangskode: 482 913", false],
+      [1, 1, "Your code is 4829-13", false],
+      [1, 1, "See you at 1430", true],
+      [1, null, "My PIN is 4321", false],
+      [1, 1, "Brug MitID nu", false],
+      // To a group with a short number in it.
+      [4, null, "See you at 1430", false],
+      [5, 4, "verification 556677", false],
+      [5, 4, "Room 556677 is free", true],
+      [2, 2, "Kode 482-913 123,56 kr", false],
+      [2, 2, "Kode 482913 123,56 kr", false],
+      [3, 3, "+123 456 789 012 345", true],
+      [3, 3, "+1 123 456 789 012 345", false],
+      // To a person, and from a person in that group.
+      [1, null, "See you at 1430", true],
+      [4, 1, "See you at 1430", true],
+    ];
+    for (const [at, [chat, from, text]] of texts.entries()) {
+      file.add({ id: at + 1, chat, from, text });
+    }
+    for (const [at, [chat, , text, kept]] of texts.entries()) {
+      expect(await textOf(chat, at + 1), text).toMatchObject(
+        kept
+          ? { text, textStatus: "text" }
+          : { text: null, textStatus: "codeRemoved" },
+      );
+    }
+  });
+});
+
+describe("pages", () => {
+  test("since keeps texts and conversations at or after it", async () => {
+    file.add({ id: 1, chat: 1, date: ns(DAY - 3_600) });
+    file.add({ id: 2, chat: 1, date: ns(DAY) });
+    file.add({ id: 3, chat: 5, date: ns(DAY - 3_600), from: 4 });
+    const { body } = await reply(
+      "/v1/texts?conversation=1&since=2026-12-11T01:00:00%2B01:00",
+    );
+    expect(idsOf(body.texts)).toEqual([2]);
+    const listed = await reply("/v1/conversations?since=2026-12-11T00:00:00Z");
+    expect(idsOf(listed.body.conversations)).toEqual([1]);
+  });
+
+  /** Reads every page by following `next`. */
+  const paged = async (first: string, limit: number) => {
+    const ids: Array<number> = [];
+    let next: string | null | undefined;
+    do {
+      const { body } = await reply(
+        `${first}&limit=${limit}${next ? `&cursor=${next}` : ""}`,
+      );
+      const rows = body.texts ?? body.conversations ?? [];
+      expect(rows.length).toBeLessThanOrEqual(limit);
+      ids.push(...idsOf(rows));
+      ({ next } = body);
+    } while (next);
+    return ids;
+  };
+
+  test("follow each other without skipping or repeating", async () => {
+    for (let id = 1; id <= 23; id++) {
+      file.add({ id, chat: 1, date: ns(DAY + Math.floor(id / 5)) });
+    }
+    for (let id = 6; id <= 17; id++) {
+      file.chat(id);
+      file.add({
+        id: 100 + id,
+        chat: id,
+        date: ns(DAY + 1_000 + Math.floor(id / 4)),
+      });
+    }
+    for (const [first, limit, count] of [
+      ["/v1/texts?conversation=1", 4, 23],
+      ["/v1/conversations?filtered=true", 5, 13],
+    ] as const) {
+      const whole = await paged(first, 50);
+      expect(whole).toHaveLength(count);
+      expect(await paged(first, limit), first).toEqual(whole);
+    }
+  });
+
+  // iCloud can give an older text a higher row id.
+  test("follow the time, also when the row ids do not", async () => {
+    for (const [id, offset] of [
+      [1, 300],
+      [2, 100],
+      [3, 400],
+      [4, 200],
+      [5, 200],
+      [6, 50],
+      [7, 500],
+    ] as const) {
+      file.add({ id, chat: 1, date: ns(DAY + offset) });
+    }
+    const whole = [7, 3, 1, 5, 4, 2, 6];
+    expect(await paged("/v1/texts?conversation=1", 50)).toEqual(whole);
+    expect(await paged("/v1/texts?conversation=1", 2)).toEqual(whole);
+  });
+
+  test("hold no more than 50 conversations or 200 texts", async () => {
+    expect([MAX_CONVERSATIONS, MAX_TEXTS]).toEqual([50, 200]);
+    const path = `${temporary.home}/many.db`;
+    const many = chatDb(path);
+    many.handle(1, "+12025550101");
+    for (let id = 1; id <= 60; id++) {
+      many.chat(id);
+      many.add({ id, chat: id });
+    }
+    many.chat(2_000);
+    for (let id = 1_001; id <= 1_250; id++) {
+      many.add({ id, chat: 2_000 });
+    }
+    for (const [limit, served] of [
+      ["", 50],
+      ["?limit=1", 1],
+      ["?limit=50", 50],
+      ["?limit=51", undefined],
+      ["?limit=2000", undefined],
+    ] as const) {
+      const { body } = await get(path, `/v1/conversations${limit}`);
+      expect(body.conversations?.length, limit).toBe(served);
+    }
+    for (const [limit, served] of [
+      ["", 100],
+      ["&limit=200", 200],
+      ["&limit=201", undefined],
+      ["&limit=2000", undefined],
+    ] as const) {
+      const { body } = await get(path, `/v1/texts?conversation=2000${limit}`);
+      expect(body.texts?.length, limit).toBe(served);
+    }
+  });
+});
+
+describe("what is refused", () => {
+  test("bad queries, before anything is read", async () => {
+    let reads = 0;
+    const count = Effect.sync(() => {
+      reads++;
+    });
+    const counting = Messages.of({
+      check: count,
+      conversations: () => Effect.as(count, []),
+      thread: () => Effect.as(count, null),
+    });
+    expect((await ask(counting, "/v1/texts?conversation=1")).status).toBe(404);
+    expect(reads).toBe(1);
+    for (const url of [
+      ...[
+        "limit=51",
+        "limit=0",
+        "limit=-1",
+        "limit=%2B5",
+        "limit=1.5",
+        "limit=abc",
+        "limit=4294967296",
+        "since=2026-12-10T00:00:00",
+        "since=tomorrow",
+        "cursor=abc",
+        "cursor=1-",
+        "cursor=-1-2",
+        "cursor=123456789012345678901-1",
+        "cursor=1-12345678901",
+        "conversation=1",
+        "limit=5&limit=6",
+        "query=x",
+        "filtered=yes",
+      ].map((query) => `/v1/conversations?${query}`),
+      "/v1/texts",
+      ...[
+        "conversation=",
+        "conversation=abc",
+        "conversation=-1",
+        "conversation=12345678901",
+        "conversation=1&limit=201",
+        "conversation=1&limit=0",
+        "conversation=1&since=2026-12-10",
+        "conversation=1&cursor=x-y",
+        "conversation=1&conversation=2",
+        "conversation=1&filename=x",
+        "conversation=1&filtered=yes",
+      ].map((query) => `/v1/texts?${query}`),
+    ]) {
+      const { status, body } = await ask(counting, url);
+      expect([status, body.error], url).toEqual([400, "badRequest"]);
+    }
+    expect(reads).toBe(1);
+  });
+
+  test("unknown conversations, routes, methods and hosts", async () => {
+    const messages = messagesAt(file.path);
+    for (const [status, error, url, how] of [
+      [404, "notFound", "/v1/texts?conversation=999", {}],
+      [404, "notFound", "/v1/contacts", {}],
+      [405, "methodNotAllowed", "/v1/texts?conversation=1", { method: "POST" }],
+      [403, "forbiddenHost", "/v1/health", { host: "evil.example" }],
+      [403, "forbiddenHost", "/v1/health", { host: "" }],
+      [403, "forbiddenHost", "/v1/health", { host: "localhost.evil.example" }],
+      [403, "forbiddenHost", "/v1/health", { host: "x", method: "POST" }],
+    ] as const) {
+      const { body, ...refused } = await ask(messages, url, how);
+      expect([refused.status, body.error], url).toEqual([status, error]);
+    }
+    for (const host of ["127.0.0.1", "LOCALHOST", "localhost:8080"]) {
+      const { status } = await ask(messages, "/v1/health", { host });
+      expect(status, host).toBe(200);
+    }
+  });
+});
