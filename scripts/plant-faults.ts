@@ -23,6 +23,14 @@ const bun = (file: string, name: string): Check => ({
   commands: [`bun --no-env-file test tests/${file}.test.ts`],
   failed: new RegExp(`^\\(fail\\) (.* > )?${name}`, "m"),
 });
+/** The same for a test that starts the finished, signed Messages reader. */
+const finished = (name: string, file = "messages-reader"): Check => ({
+  commands: [
+    "bun --no-env-file src/main.ts build messages",
+    `bun --no-env-file test tests/${file}.test.ts -t ${name.replaceAll(" ", ".")}`,
+  ],
+  failed: bun(file, name).failed,
+});
 const binaries = (name: string): Check => ({
   commands: [
     "bun --no-env-file src/main.ts build",
@@ -53,6 +61,8 @@ const compiles = (reader: string, error: string): Check => ({
 });
 
 const CALLS = "the_files_that_reach_personal_data_make_only_the_listed_calls";
+/** What the installer asks before it puts a Messages reader in place. */
+const PROBE = "holds every protection that the installer asks for";
 const SAVE = [
   "crates/calendar/src/eventkit.rs",
   ".map(|calendar| calendar_of(&calendar))",
@@ -86,17 +96,6 @@ const PLANTS: ReadonlyArray<Plant> = [
     rust("service", "read_only", CALLS),
   ),
   plant(
-    "the message-text crate lists a folder",
-    "crates/message-text/src/lib.rs",
-    "let body: String = stored(text, attributed_body)",
-    'let _ = std::path::Path::new("/").read_dir();\n    let body: String = stored(text, attributed_body)',
-    rust(
-      "service",
-      "read_only",
-      "the_message_text_crate_uses_only_the_listed_names",
-    ),
-  ),
-  plant(
     "a lookup by number doesn't ask for the numbers",
     "crates/contacts/src/contacts_kit.rs",
     "Handle::Phone(_) => CNContactPhoneNumbersKey,",
@@ -108,22 +107,45 @@ const PLANTS: ReadonlyArray<Plant> = [
     ),
   ),
   plant(
-    "SQLite may write",
-    "crates/messages/src/store.rs",
-    "connection.authorizer(Some(reads_only))?;",
-    "let _ = reads_only;",
-    rust(
-      "messages",
-      "store",
-      "an_attach_through_the_readers_connection_is_refused",
+    "the Messages database is opened for writing",
+    "src/messages/store.ts",
+    "?mode=ro`,\n          constants.SQLITE_OPEN_READONLY |",
+    "?mode=rw`,\n          constants.SQLITE_OPEN_READWRITE |",
+    bun(
+      "messages-store",
+      "has query_only on and cannot write, also with that off",
     ),
   ),
   plant(
     "query_only is off",
-    "crates/messages/src/store.rs",
-    'connection.pragma_update(None, "query_only", true)?;',
-    'connection.pragma_update(None, "query_only", false)?;',
-    rust("messages", "store", "query_only_reads_back_as_on"),
+    "src/messages/sql.ts",
+    '"PRAGMA query_only = 1"',
+    '"PRAGMA query_only = 0"',
+    bun(
+      "messages-store",
+      "has query_only on and cannot write, also with that off",
+    ),
+  ),
+  plant(
+    "nobody looks whether query_only came on",
+    "src/messages/store.ts",
+    "if (setting?.query_only !== 1n) {",
+    "if (setting?.query_only === 9n) {",
+    bun("messages-store", "reads nothing when query_only did not come on"),
+  ),
+  plant(
+    "a statement marks the texts as read",
+    "src/messages/sql.ts",
+    '"SELECT 1 FROM message LIMIT 1"',
+    '"UPDATE message SET is_read = 1"',
+    bun("messages-store", "are the listed ones, and each one only reads"),
+  ),
+  plant(
+    "a statement stands outside the list",
+    "src/messages/store.ts",
+    "  return database;\n});",
+    '  database.run("DELETE FROM message");\n  return database;\n});',
+    bun("messages-store", "are all that the reader runs"),
   ),
   plant(
     "a reader answers POST",
@@ -149,11 +171,7 @@ const PLANTS: ReadonlyArray<Plant> = [
     "crates/calendar/Info.plist",
     "<key>NSCalendarsFullAccessUsageDescription</key>",
     "<key>NSContactsUsageDescription</key>\n\t<string>x</string>\n\t<key>NSCalendarsFullAccessUsageDescription</key>",
-    rust(
-      "service",
-      "read_only",
-      "each_reader_names_at_most_its_one_permission",
-    ),
+    rust("service", "read_only", "each_reader_names_only_its_one_permission"),
   ),
   plant(
     "Calendar asks for Contacts too, in the program",
@@ -163,13 +181,93 @@ const PLANTS: ReadonlyArray<Plant> = [
     binaries("calendar: permissions"),
   ),
   plant(
-    "Messages gets a second framework",
-    "crates/messages/Cargo.toml",
-    "rusqlite.workspace = true",
-    "rusqlite.workspace = true\nobjc2-contacts.workspace = true",
-    rust("service", "read_only", "each_crate_has_only_the_listed_dependencies"),
+    "the Messages reader lists a folder",
+    "src/messages/model.ts",
+    'import { read } from "../message-text.ts";',
+    'import { readdirSync } from "node:fs";\nimport { read } from "../message-text.ts";\nexport const all = () => readdirSync("/");',
+    bun(
+      "messages-source",
+      "each file reaches out of the reader only through the listed modules",
+    ),
+  ),
+  plant(
+    "the module for texts needs another one",
+    "src/message-text.ts",
+    "/** Who wrote a text,",
+    'import "node:fs";\n/** Who wrote a text,',
+    bun(
+      "message-text",
+      "the module stands alone, because another repository imports it",
+    ),
+  ),
+  // The Messages reader runs nobody else's code.
+  plant(
+    "a setting loads a file into the reader",
+    "src/build-messages.ts",
+    '      disallowCodeGenerationFromStrings: "strict",\n',
+    "",
+    finished(PROBE),
+  ),
+  plant(
+    "a setting lets Bun write down what the reader does",
+    "src/build-messages.ts",
+    "      trim: { remove: REMOVE },\n",
+    "",
+    finished("does nothing that its environment or its folder tells Bun to do"),
+  ),
+  plant(
+    "the reader is a normal program from Bun, which is Bun itself on request",
+    "src/build-messages.ts",
+    '    compile: {\n      outfile: "./reader",\n',
+    '    compile: { outfile: "./reader" },\n    ignored: {\n',
+    finished(PROBE),
+  ),
+  plant(
+    "the installer takes a Messages reader without trying it",
+    "src/install.ts",
+    'if (readers.includes("messages")) {',
+    "if (readers.length === 99) {",
+    bun(
+      "install",
+      "does not install a Messages reader that lacks a protection",
+    ),
   ),
   // Nobody else can connect.
+  ...[
+    [
+      "a folder open to the group",
+      "if ((mode & 0o077) !== 0) {",
+      "if ((mode & 0o007) !== 0) {",
+      "stays closed when other users may open the folder",
+    ],
+    [
+      "a folder with an access control list",
+      "if (hasList) {",
+      "if (hasList && mode === 0) {",
+      "stays closed when the folder has an access control list",
+    ],
+    [
+      "a socket open to others",
+      "fs.chmodSync(socket, 0o600)",
+      "fs.chmodSync(socket, 0o666)",
+      "opens in a new private folder, and only there",
+    ],
+  ].map(([what = "", from = "", to = "", name = ""]) =>
+    plant(
+      `the Messages reader accepts ${what}`,
+      "src/messages/listen.ts",
+      from,
+      to,
+      bun("messages-socket", name),
+    ),
+  ),
+  plant(
+    "the Messages reader listens on a network port too",
+    "src/messages/main.ts",
+    "  const inside = yield* enter(home);",
+    '  Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });\n  const inside = yield* enter(home);',
+    finished("listens on its socket and nowhere else"),
+  ),
   plant(
     "a folder open to the group is accepted",
     "crates/service/src/socket.rs",
@@ -205,17 +303,6 @@ const PLANTS: ReadonlyArray<Plant> = [
     "Server::from_listener(listener, None)",
     'drop(listener);\n    Server::http("127.0.0.1:0")',
     rust("service", "read_only", "only_the_listed_files_leave_plain_rust"),
-  ),
-  plant(
-    "the reader listens on a network port, when it runs",
-    "crates/service/src/lib.rs",
-    "    let inside = sandbox::enter(",
-    '    let port = std::net::TcpListener::bind("127.0.0.1:0");\n    std::mem::forget(port);\n    let inside = sandbox::enter(',
-    rust(
-      "messages",
-      "binary",
-      "the_reader_listens_on_its_socket_and_nowhere_else",
-    ),
   ),
   plant(
     "a web page's host name is accepted",
@@ -326,55 +413,96 @@ const PLANTS: ReadonlyArray<Plant> = [
   ...[
     [
       "read every attachment",
-      "(allow file-read*{database}{wal}{shm})",
-      '(allow file-read*{database}{wal}{shm} (regex #\\"/Library/Messages/Attachments\\"))',
+      "(allow file-read*${literal(database)}${wal}${shm})",
+      '(allow file-read*${literal(database)}${wal}${shm} (regex #"/Library/Messages/Attachments"))',
     ],
     [
       "read other disks",
-      "(allow file-read*{database}{wal}{shm})",
-      '(allow file-read*{database}{wal}{shm} (subpath \\"/Volumes\\"))',
+      "(allow file-read*${literal(database)}${wal}${shm})",
+      '(allow file-read*${literal(database)}${wal}${shm} (subpath "/Volumes"))',
     ],
     [
       "see the name and size of every file",
-      "(allow file-read-metadata{above}{journal})",
-      '(allow file-read-metadata{above}{journal} (subpath \\"/\\"))',
+      "(allow file-read-metadata${above}${journal})",
+      '(allow file-read-metadata${above}${journal} (subpath "/"))',
     ],
     [
       "write the write-ahead log",
-      "(allow file-write-data{shm})",
-      "(allow file-write-data{shm}{wal})",
+      "(allow file-write-data${shm})",
+      "(allow file-write-data${shm}${wal})",
     ],
     [
       "make files",
-      "(allow file-write-data{shm})",
-      "(allow file-write-data{shm})\n(allow file-write-create)",
+      "(allow file-write-data${shm})",
+      "(allow file-write-data${shm})\n(allow file-write-create)",
+    ],
+    [
+      "start programs",
+      "(allow file-write-data${shm})",
+      "(allow file-write-data${shm})\n(allow process-fork process-exec*)",
+    ],
+    [
+      "reach the network",
+      "(allow file-write-data${shm})",
+      "(allow file-write-data${shm})\n(allow network*)",
     ],
   ].map(([what = "", from = "", to = ""]) =>
     plant(
       `Messages may ${what}`,
-      "crates/service/src/sandbox.rs",
+      "src/messages/sandbox.ts",
       from,
       to,
-      rust(
-        "service",
-        "sandbox",
-        "the_reader_of_one_database_reaches_nothing_else",
-      ),
+      finished(PROBE),
     ),
   ),
   plant(
-    "Messages takes the looser rules of the other readers",
-    "crates/messages/src/main.rs",
-    "Database(CHAT_DB_IN_HOME)",
-    "mac_readers_service::sandbox::Frameworks",
-    compiles("messages", "no method named `path`"),
+    "Messages may end other programs, in the source",
+    "src/messages/sandbox.ts",
+    "(allow file-write-data${shm})",
+    "(allow file-write-data${shm})\n(allow signal)",
+    bun(
+      "messages-sandbox",
+      "the sandbox opens the database and closes every way out",
+    ),
+  ),
+  plant(
+    "the Messages reader never enters its sandbox",
+    "src/messages/sandbox.ts",
+    "Effect.sync(() => enterSandbox(rulesFor(database)));",
+    "Effect.sync(() => (rulesFor(database) ? null : enterSandbox(database)));",
+    finished("no file but the database opens"),
+  ),
+  plant(
+    "the Messages reader goes on when macOS refuses its sandbox",
+    "src/messages/sandbox.ts",
+    "if (reason !== null) {",
+    'if (reason === "") {',
+    finished("does not start when macOS refuses its sandbox"),
+  ),
+  plant(
+    "the Messages reader looks at the database before it enters the sandbox",
+    "src/messages/main.ts",
+    "  const inside = yield* enter(home);",
+    "  yield* Effect.ignore(messagesAt(`${home}/Library/Messages/chat.db`).check);\n  const inside = yield* enter(home);",
+    bun("messages-source", "only the sandbox says where the database is"),
+  ),
+  plant(
+    "SQLite puts texts in a temporary file",
+    "src/messages/sql.ts",
+    '"PRAGMA temp_store = MEMORY"',
+    '"PRAGMA temp_store = FILE"',
+    finished("a large database reads"),
   ),
   plant(
     "a reader never enters its sandbox",
     "crates/service/src/sandbox.rs",
     "if unsafe { sandbox_init(rules.as_ptr(), 0, &raw mut error) } == 0 {",
     "if !rules.is_empty() {",
-    rust("messages", "binary", "the_reader_can_open_no_file_but_the_database"),
+    rust(
+      "service",
+      "sandbox",
+      "a_reader_of_apples_frameworks_cannot_reach_out",
+    ),
   ),
   plant(
     "a reader goes on when macOS refuses its sandbox",
@@ -382,9 +510,9 @@ const PLANTS: ReadonlyArray<Plant> = [
     "&raw mut error) } == 0 {",
     "&raw mut error) } < 99 {",
     rust(
-      "messages",
-      "binary",
-      "the_reader_does_not_start_when_macos_refuses_its_sandbox",
+      "service",
+      "sandbox",
+      "rules_that_macos_refuses_are_an_error_and_not_an_open_door",
     ),
   ),
   plant(
@@ -395,25 +523,11 @@ const PLANTS: ReadonlyArray<Plant> = [
     rust("service", "read_only", "only_the_listed_files_leave_plain_rust"),
   ),
   plant(
-    "Calendar takes the closed rules made for Messages",
-    "crates/calendar/src/main.rs",
-    "start(READER, Frameworks)",
-    'start(READER, mac_readers_service::sandbox::Database("x"))',
-    compiles("calendar", "mismatched types"),
-  ),
-  plant(
     "Calendar asks for its permission before it enters the sandbox",
     "crates/calendar/src/main.rs",
     "    let (server, inside) =",
     "    EventKitSource::new(&inside).request_access();\n    let (server, inside) =",
     compiles("calendar", "cannot find value `inside`"),
-  ),
-  plant(
-    "SQLite puts texts in a temporary file",
-    "crates/messages/src/store.rs",
-    'connection.pragma_update(None, "temp_store", "MEMORY")?;',
-    'connection.pragma_update(None, "temp_store", "FILE")?;',
-    rust("messages", "binary", "a_large_database_reads_inside_the_sandbox"),
   ),
   plant(
     "a debugger can attach to a reader, by its signature",
@@ -437,14 +551,12 @@ const PLANTS: ReadonlyArray<Plant> = [
     'eprintln!("{reader}: GET {path} {}", reply.body);',
     rust("service", "read_only", "the_log_lines_are_the_listed_ones"),
   ),
-  plant(
-    "a message text in the log, when it runs",
-    "crates/service/src/http.rs",
-    'eprintln!("{reader}: GET {path} {}", reply.status);',
-    'eprintln!("{reader}: GET {path} {} {}", reply.status, reply.body);',
-    rust("messages", "binary", "texts_are_served_and_stay_out_of_the_log"),
-  ),
   ...[
+    [
+      "a reply",
+      'eprintln!("{reader}: GET {path} {}", reply.status);',
+      'eprintln!("{reader}: GET {path} {} {}", reply.status, reply.body);',
+    ],
     [
       "a query",
       'eprintln!("{reader}: GET {path} {}", reply.status);',
@@ -474,6 +586,45 @@ const PLANTS: ReadonlyArray<Plant> = [
     'None => eprintln!("{reader}: panicked"),\n    }));',
     'None => eprintln!("{reader}: panicked"),\n    }));\n    let _ = std::panic::take_hook();',
     rust("service", "panic", "a_panic_message_never_reaches_the_log"),
+  ),
+  ...[
+    [
+      "a message text",
+      "`messages: GET ${path} ${reply.status}`",
+      "`messages: GET ${path} ${reply.status} ${reply.body}`",
+    ],
+    [
+      "the person asked about",
+      "`messages: GET ${path} ${reply.status}`",
+      "`messages: GET ${url} ${reply.status}`",
+    ],
+    [
+      "a path that the Messages reader does not know",
+      'method === "GET" && ROUTES.includes(path)',
+      'method === "GET"',
+    ],
+  ].map(([what = "", from = "", to = ""]) =>
+    plant(
+      `${what} in the log, when it runs`,
+      "src/messages/answer.ts",
+      from,
+      to,
+      finished("holds known paths and nothing else of a request or a text"),
+    ),
+  ),
+  plant(
+    "the words of an error in the Messages reader's log",
+    "src/messages/no-words.ts",
+    'process.on("uncaughtException", stop);\n',
+    "",
+    bun("messages-socket", "never puts its words in the log"),
+  ),
+  plant(
+    "SQLite names what it found in the Mac's system log",
+    "src/messages/no-words.ts",
+    "quietSystemLog();\n",
+    "",
+    finished("is its only one, also about a damaged database"),
   ),
   // A failure never looks like an empty answer.
   plant(
@@ -578,28 +729,24 @@ const PLANTS: ReadonlyArray<Plant> = [
   ),
   plant(
     "SQLite's own words reach the agent",
-    "crates/messages/src/store.rs",
-    "rusqlite::Error::SqliteFailure(code, _) => Self::Failed(code.to_string()),",
-    "rusqlite::Error::SqliteFailure(code, words) => Self::Failed(words.unwrap_or_else(|| code.to_string())),",
-    rust(
-      "messages",
-      "store",
-      "a_damaged_database_is_described_without_what_it_holds",
-    ),
+    "src/messages/store.ts",
+    'detail: `Error code ${error.errno}: ${KINDS[error.errno & 0xff] ?? "unknown error"}`,',
+    "detail: `reading chat.db failed: ${error.message} ${KINDS[0]}`,",
+    bun("messages-store", "that is damaged is described without what it holds"),
   ),
   plant(
     "the health check calls every problem a missing permission",
-    "crates/messages/src/routes.rs",
-    "Err(StoreError::Denied) => health(READER, Access::Denied),",
-    "Err(_) => health(READER, Access::Denied),",
-    rust("messages", "store", "a_locked_database_is_no_missing_permission"),
+    "src/messages/routes.ts",
+    'Effect.catchTag("AccessDenied", () =>',
+    "Effect.catch(() =>",
+    bun("messages-store", "that is locked is no missing permission"),
   ),
   plant(
     "a missing permission is called something else",
-    "crates/messages/src/store.rs",
-    "_ => StoreError::Denied,",
-    '_ => StoreError::Failed("no reason".to_owned()),',
-    rust("messages", "store", "a_database_that_may_not_be_opened_is_denied"),
+    "src/messages/store.ts",
+    ": new AccessDenied(),",
+    ': new ReadFailed({ detail: "no reason" }),',
+    bun("messages-store", "that may not be opened is denied"),
   ),
   plant(
     "doctor sends the user to System Settings for a broken database",
@@ -626,21 +773,21 @@ const PLANTS: ReadonlyArray<Plant> = [
   ...[
     [
       "unknown senders are listed unasked",
-      "crates/messages/src/routes.rs",
-      'None | Some("false") => Ok(false),',
-      'None => Ok(true),\n        Some("false") => Ok(false),',
+      "src/messages/routes.ts",
+      'raw === undefined || raw === "false"\n    ? Effect.succeed(false)\n    : raw === "true"',
+      'raw === "false"\n    ? Effect.succeed(false)\n    : raw === undefined || raw === "true"',
     ],
     [
       "blocked people are listed unasked",
-      "crates/messages/src/sql.rs",
+      "src/messages/sql.ts",
       " AND COALESCE(c.is_blackholed, 0) = 0))",
       "))",
     ],
     [
       "a filtered conversation is read by a guessed id",
-      "crates/messages/src/routes.rs",
-      "if thread.filtered && !filtered =>",
-      "if thread.filtered && !filtered && conversation == 0 =>",
+      "src/messages/routes.ts",
+      "if (thread.filtered && !filtered) {",
+      "if (thread.filtered && !filtered && conversation === 0) {",
     ],
   ].map(([label = "", file = "", from = "", to = ""]) =>
     plant(
@@ -648,56 +795,39 @@ const PLANTS: ReadonlyArray<Plant> = [
       file,
       from,
       to,
-      rust(
-        "messages",
-        "routes",
-        "filtered_and_blocked_conversations_are_served_only_on_request",
+      bun(
+        "messages-routes",
+        "filtered and blocked conversations are served only on request",
       ),
     ),
   ),
-  plant(
-    "a code beside the words 'sign in' gets through",
-    "crates/message-text/src/codes.rs",
-    '    "sign in",\n',
-    '    "sign  in",\n',
-    rust(
-      "message-text",
-      "codes",
-      "codes_in_other_shapes_are_found_beside_a_code_word",
-    ),
-  ),
-  plant(
-    "a code of five characters gets through",
-    "crates/message-text/src/codes.rs",
-    "(5..=10).contains(&group.len())",
-    "(6..=10).contains(&group.len())",
-    rust(
-      "message-text",
-      "codes",
-      "codes_in_other_shapes_are_found_beside_a_code_word",
-    ),
-  ),
-  plant(
-    "a code split by an attachment gets through",
-    "crates/message-text/src/lib.rs",
-    ".filter(|c| *c != ATTACHMENT_MARK)",
-    ".filter(|_| true)",
-    rust(
-      "message-text",
-      "read",
-      "a_body_comes_without_its_attachment_marks_and_is_judged_without_them",
-    ),
-  ),
-  plant(
-    "a text to a bank and a person is judged as a person's",
-    "crates/message-text/src/lib.rs",
-    "to.iter().all(",
-    "to.iter().any(",
-    rust(
-      "message-text",
-      "read",
-      "a_text_the_user_sent_is_a_persons_only_when_everyone_it_went_to_is_one",
-    ),
+  ...[
+    [
+      "a code beside the words 'sign in' gets through",
+      '  "sign in",\n',
+      '  "sign  in",\n',
+      "codes in other shapes are found beside a code word",
+    ],
+    [
+      "a code of five characters gets through",
+      "{5,10}$/.test(group)",
+      "{6,10}$/.test(group)",
+      "codes in other shapes are found beside a code word",
+    ],
+    [
+      "a code split by an attachment gets through",
+      '?.replaceAll(ATTACHMENT_MARK, "")',
+      "",
+      "a body comes without its attachment marks and is judged without them",
+    ],
+    [
+      "a text to a bank and a person is judged as a person's",
+      "writer.to.every(isPerson)",
+      "writer.to.some(isPerson)",
+      "a text the user sent is a person's only when everyone it went to is one",
+    ],
+  ].map(([label = "", from = "", to = "", name = ""]) =>
+    plant(label, "src/message-text.ts", from, to, bun("message-text", name)),
   ),
   plant(
     "the command offers every installed reader, whichever it was asked for",
@@ -721,7 +851,14 @@ const PLANTS: ReadonlyArray<Plant> = [
     "src/no-crash-reports.ts",
     'text("0")',
     'text("1")',
-    bun("crash", "the command reports no crash to anyone"),
+    finished("the command reports no crash to anyone", "crash"),
+  ),
+  plant(
+    "a crash of the Messages reader is reported",
+    "src/build-messages.ts",
+    '  "spawn",\n',
+    "",
+    finished("the Messages reader reports no crash", "crash"),
   ),
   plant(
     "the warning about other people's text is gone",

@@ -1,4 +1,4 @@
-// The four readers and where their files are. The Rust side names the same
+// The four readers and where their files are. The three in Rust name the same
 // folder and sockets in crates/service/src/lib.rs.
 import { homedir } from "node:os";
 import { Context, Schema } from "effect";

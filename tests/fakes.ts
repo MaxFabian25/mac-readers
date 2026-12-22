@@ -8,6 +8,7 @@ import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { TestConsole } from "effect/testing";
 import { Launchd } from "../src/launchd.ts";
+import { Protection } from "../src/protection.ts";
 import { Home, pathsIn } from "../src/readers.ts";
 import type { Reader } from "../src/readers.ts";
 
@@ -112,6 +113,10 @@ const fakeLaunchd = Layer.succeed(Launchd, {
     }),
 });
 
+/** Finds every protection in place. A test of the real check is in
+ * messages-reader.test.ts. */
+const fakeProtection = Layer.succeed(Protection, { check: () => Effect.void });
+
 /** Starts no program. It writes each command down in `ran` and lets it end
  * with the exit code that `codeOf` gives. */
 export const fakeSpawner = (
@@ -149,6 +154,7 @@ const services = Layer.mergeAll(
   BunServices.layer,
   FetchHttpClient.layer,
   fakeLaunchd,
+  fakeProtection,
   TestConsole.layer,
 );
 

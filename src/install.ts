@@ -4,6 +4,7 @@
 import { Console, Effect, FileSystem, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { Launchd } from "./launchd.ts";
+import { Protection } from "./protection.ts";
 import { Home, labelOf, pathsIn, READERS } from "./readers.ts";
 import type { Reader } from "./readers.ts";
 
@@ -57,6 +58,30 @@ export const compile = (to: string, program = `${ROOT}/src/main.ts`) =>
     ],
     "bun did not start",
   );
+
+/** Compiles one reader from this folder. */
+const compileReader = Effect.fnUntraced(function* (reader: Reader) {
+  const name = `mac-readers-${reader}`;
+  if (reader === "messages") {
+    return yield* run(
+      process.execPath,
+      [
+        "run",
+        "--no-env-file",
+        `${ROOT}/src/build-messages.ts`,
+        `${BUILT}/${name}`,
+      ],
+      "bun did not start",
+    );
+  }
+  yield* run(
+    "cargo",
+    ["build", "--locked", "--release", "-p", name],
+    "Rust is missing. Install it from https://rustup.rs and run this again.",
+  );
+  const fs = yield* FileSystem.FileSystem;
+  yield* fs.copyFile(`${ROOT}/target/release/${name}`, `${BUILT}/${name}`);
+});
 
 /** What macOS enforces for a reader. Without "runtime", any program the user
  * runs could start the reader with a library of its own inside, or attach a
@@ -119,16 +144,10 @@ export const build = Effect.fn("build")(function* (
   const fs = yield* FileSystem.FileSystem;
   yield* fs.makeDirectory(BUILT, { recursive: true });
   for (const reader of readers) {
-    const name = `mac-readers-${reader}`;
     // One at a time, because Cargo would otherwise share settings between
     // them. Then adding a reader would change the others, and macOS would
     // forget their permissions.
-    yield* run(
-      "cargo",
-      ["build", "--locked", "--release", "-p", name],
-      "Rust is missing. Install it from https://rustup.rs and run this again.",
-    );
-    yield* fs.copyFile(`${ROOT}/target/release/${name}`, `${BUILT}/${name}`);
+    yield* compileReader(reader);
     yield* run(
       "/usr/bin/codesign",
       [
@@ -138,7 +157,7 @@ export const build = Effect.fn("build")(function* (
         "--identifier",
         labelOf(reader),
         ...signing(reader),
-        `${BUILT}/${name}`,
+        `${BUILT}/mac-readers-${reader}`,
       ],
       "codesign is missing",
     );
@@ -247,6 +266,18 @@ export const install = Effect.fn("install")(function* (
     return yield* failed(
       "The checkout changed during the build. Run install again.",
     );
+  }
+  if (readers.includes("messages")) {
+    // It is about to hold Full Disk Access, and a newer Bun or macOS could have
+    // taken a protection away.
+    const protection = yield* Protection;
+    yield* protection
+      .check(`${BUILT}/mac-readers-messages`)
+      .pipe(
+        Effect.mapError(({ message }) =>
+          failed(`The new Messages reader ${message}. Nothing was installed.`),
+        ),
+      );
   }
   yield* place(readers, BUILT);
 });

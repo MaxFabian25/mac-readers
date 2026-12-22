@@ -7,7 +7,10 @@
   "type": "module",
   "packageManager": "bun@1.5.0",
   "engines": {
-    "bun": ">=1.4.5"
+    "bun": ">=1.5.0"
+  },
+  "exports": {
+    "./message-text": "./src/message-text.ts"
   },
   "scripts": {
     "setup": "effect-tsgo patch --typescript --oxlint",

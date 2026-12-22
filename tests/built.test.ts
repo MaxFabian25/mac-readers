@@ -1,41 +1,28 @@
 // The finished programs together: the signed Messages reader with a made-up
 // database, and the command that an agent starts. `bun run check build` makes
 // them. Only this reader may run in a test, and only with a temporary home.
-import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { BUILT } from "../src/install.ts";
+import { chatDb, ns } from "./chat-db.ts";
 import { paths, test as temporary, useTemporaryHome } from "./fakes.ts";
+import { databaseIn } from "./reader.ts";
 
 useTemporaryHome();
 
-/** The tables the reader names, with one conversation in them. */
+/** One conversation. */
 const makeDatabase = () => {
-  const folder = `${temporary.home}/Library/Messages`;
-  fs.mkdirSync(folder, { recursive: true });
-  const schema = fs.readFileSync(
-    `${import.meta.dir}/../crates/messages/tests/common/mod.rs`,
-    "utf8",
-  );
-  const database = new Database(`${folder}/chat.db`);
-  for (const [table] of schema.matchAll(/^CREATE TABLE [^;]*;/gm)) {
-    database.run(table);
+  const file = chatDb(databaseIn(temporary.home));
+  file.handle(1, "+12025550101");
+  file.chat(1);
+  const date = ns(Date.UTC(2026, 11, 10, 9, 30) / 1000);
+  for (const [at, text] of [
+    "Dinner at seven?",
+    "Your login code is 482913",
+  ].entries()) {
+    file.add({ id: at + 1, chat: 1, date, text });
   }
-  const at = (Date.UTC(2026, 11, 10, 9, 30) / 1000 - 978_307_200) * 1e9;
-  database.run("INSERT INTO handle (id) VALUES ('+12025550101')");
-  database.run("INSERT INTO chat (chat_identifier) VALUES ('+12025550101')");
-  database.run("INSERT INTO chat_handle_join VALUES (1, 1)");
-  for (const text of ["Dinner at seven?", "Your login code is 482913"]) {
-    const { lastInsertRowid } = database.run(
-      "INSERT INTO message (text, handle_id, service, date) VALUES (?, 1, 'iMessage', ?)",
-      [text, at],
-    );
-    database.run(
-      "INSERT INTO chat_message_join (chat_id, message_id) VALUES (1, ?)",
-      [lastInsertRowid],
-    );
-  }
-  database.close();
+  file.writer.close();
 };
 
 /** Compiles a library that prints a line when a program loads it. */

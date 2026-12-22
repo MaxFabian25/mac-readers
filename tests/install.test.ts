@@ -9,6 +9,7 @@ import {
   place,
   uninstall,
 } from "../src/install.ts";
+import { Protection, Unprotected } from "../src/protection.ts";
 import { labelOf, READERS } from "../src/readers.ts";
 import type { Reader } from "../src/readers.ts";
 import {
@@ -59,7 +60,9 @@ describe("build", () => {
     );
     const root = BUILT.replace("/target/mac-readers", "");
     const readerCommands = (reader: Reader, entitlements = "") => [
-      `cargo build --locked --release -p mac-readers-${reader}`,
+      reader === "messages"
+        ? `${process.execPath} run --no-env-file ${root}/src/build-messages.ts ${BUILT}/mac-readers-messages`
+        : `cargo build --locked --release -p mac-readers-${reader}`,
       `/usr/bin/codesign --force --sign Made-Up --identifier ${labelOf(reader)} --options runtime ${entitlements}${BUILT}/mac-readers-${reader}`,
     ];
     expect(ran).toEqual([
@@ -86,6 +89,7 @@ describe("install from tested", () => {
     last: string,
     dirty = "",
     failed = "",
+    reader: Reader = "calendar",
   ) => {
     const ran: Array<string> = [];
     let remote = first;
@@ -105,7 +109,11 @@ describe("install from tested", () => {
       },
     );
     const { failure } = await printed(
-      install(["calendar"], "-").pipe(
+      install([reader], "-").pipe(
+        Effect.provideService(Protection, {
+          check: (program) =>
+            Effect.fail(new Unprotected({ message: `at ${program} is open` })),
+        }),
         Effect.provide(
           Layer.merge(
             git,
@@ -121,7 +129,7 @@ describe("install from tested", () => {
     expect(launched).toEqual([]);
     return {
       failure,
-      built: ran.some((call) => call.startsWith("cargo build ")),
+      built: ran.some((call) => call.startsWith("/usr/bin/codesign ")),
     };
   };
 
@@ -140,6 +148,14 @@ describe("install from tested", () => {
     const result = await attempt(head, other);
     expect(result.built).toBe(true);
     expect(result.failure).toContain("tested");
+  });
+
+  test("does not install a Messages reader that lacks a protection", async () => {
+    const result = await attempt(head, head, "", "", "messages");
+    expect(result.built).toBe(true);
+    expect(result.failure).toBe(
+      `The new Messages reader at ${BUILT}/mac-readers-messages is open. Nothing was installed.`,
+    );
   });
 });
 

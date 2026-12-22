@@ -1,7 +1,8 @@
 // Looks inside the built readers for what they can ask macOS to do. Each list
-// is complete, so one more framework, call or permission fails here. Run
+// is complete, so one more library, call or permission fails here. Run
 // `bun run check build` first. Anyone can do the same by hand with `otool -L`
-// and `strings` on an installed reader.
+// and `strings` on an installed reader. What the Messages reader can do does not
+// show from the outside, so tests/messages-reader.test.ts runs it instead.
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Console, Effect, FileSystem, Schema } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -85,6 +86,10 @@ const EXPECTED: Readonly<
   messages: { frameworks: [], permission: [], entitlements: [], calls: [] },
 };
 
+/** The parts of macOS that Bun itself needs. The Messages reader opens one more
+ * when it reads, which is SQLite. */
+const BUN_NEEDS = ["libSystem.B", "libc++.1", "libicucore.A", "libresolv.9"];
+
 class BinaryCheckFailed extends Schema.TaggedError<
   BinaryCheckFailed,
   { readonly brand: unique symbol }
@@ -119,15 +124,16 @@ const program = Effect.gen(function* () {
     };
     const { frameworks, permission, entitlements, calls } = EXPECTED[reader];
     // Without `-a` it leaves out the machine code, where bytes can look like text.
-    const strings = yield* print("/usr/bin/strings", binary);
-    compare(
-      "frameworks",
-      found(
-        yield* print("/usr/bin/otool", "-L", binary),
-        /\/(\w+)\.framework\//g,
-      ),
-      frameworks,
-    );
+    // It cannot read a program from Bun, and that has no machine code to confuse.
+    const strings =
+      reader === "messages"
+        ? new TextDecoder("latin1").decode(yield* fs.readFile(binary))
+        : yield* print("/usr/bin/strings", binary);
+    const linked = yield* print("/usr/bin/otool", "-L", binary);
+    compare("frameworks", found(linked, /\/(\w+)\.framework\//g), frameworks);
+    if (reader === "messages") {
+      compare("libraries", found(linked, /\/([^/]+)\.dylib /g), BUN_NEEDS);
+    }
     compare(
       "permissions",
       found(strings, /<key>(\w+UsageDescription)<\/key>/g),

@@ -2,9 +2,9 @@
 //! complete: a new call, log line, dependency or permission fails here until
 //! someone adds it to the list, where a reviewer sees it.
 //!
-//! The sandbox (`sandbox.rs`), the Messages reader's own binary
-//! (`crates/messages/tests/binary.rs`) and the release binaries
-//! (`scripts/check-binaries.ts`) check the same promises from the outside.
+//! The sandbox (`sandbox.rs`) and the release binaries
+//! (`scripts/check-binaries.ts`) check the same promises from the outside. The
+//! tests of the Messages reader are `tests/messages-*.test.ts`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -161,21 +161,18 @@ fn compare(what: &str, found: &BTreeSet<String>, expected: &BTreeSet<String>) {
 /// Names from Rust, its libraries and this repository that the files below use.
 /// None of them reads or changes personal data.
 const PLAIN: &str = "
-    Access AnyObject Attachment Bool Calendar CalendarSource Cancelled
-    Completion Cursor Date Denied Due Duration Email Error Fetch Frameworks
-    Granted Handle Inside Limited MessageSource Month NameSource OffsetDateTime Page Path
-    PathBuf Phone ProtocolObject RawConversation RawEvent RawName RawReminder
-    RawStatus RawText RawThread RcBlock ReadFailed Reminder ReminderSource
-    Result Retained Text UNIX_EPOCH Unset Window action after and_then as_bool
-    as_deref as_encoded_bytes as_os_str as_ptr as_ref as_seconds_f64 at
+    Access AnyObject Bool Calendar CalendarSource Cancelled Completion Date
+    Denied Due Duration Email Fetch Frameworks
+    Granted Handle Inside Limited Month
+    NameSource OffsetDateTime Phone ProtocolObject RawEvent RawName RawReminder
+    RawStatus RcBlock ReadFailed Reminder ReminderSource Retained UNIX_EPOCH
+    Unset Window and_then as_bool as_deref as_ptr as_ref as_seconds_f64
     autoreleasepool block2 checked_add checked_seconds_f64 clone collect
-    completion copy crate cursor day deliver eprintln! fetch_bounds
-    filter filter_map format! from from_calendar_date from_ref from_secs
-    from_slice from_str from_utf8 get http id into_event is_ascii_alphanumeric
-    is_empty is_none is_some iter mac_readers_service map map_err map_or_else matches!
-    model new objc2 ok ok_or or path push rc request_store routes runtime
-    sandbox since sql starts_with std take time to_owned to_string to_vec transpose
-    try_from types unwrap_or
+    completion copy crate day deliver eprintln! fetch_bounds filter_map
+    from_calendar_date from_ref from_slice from_str http into_event is_none
+    is_some iter mac_readers_service map map_or_else model new objc2 ok ok_or
+    push rc request_store routes runtime sandbox std take time to_string
+    try_from
 ";
 
 /// Apple's calls and types, with nothing that saves, removes or commits.
@@ -218,17 +215,6 @@ const CONTACTS: &str = "
     predicateForContactsMatchingPhoneNumber ptr
     requestAccessForEntityType_completionHandler retain setPredicate
 ";
-/// SQLite's, with nothing that runs a statement for its effect.
-const MESSAGES: &str = "
-    ALL ATTACHMENTS Allow AuthAction AuthContext Authorization Blob
-    CONVERSATION CONVERSATIONS Connection Deny Failed Function Integer Null
-    OpenFlags PARTICIPANTS PROBE Read Real Recursive Row SQLITE_OPEN_NO_MUTEX
-    SQLITE_OPEN_READ_ONLY SQLITE_OPEN_URI SchemaChanged Select SqlInputError
-    SqliteFailure TEXTS ValueRef authorizer busy_timeout exists get_ref hooks
-    next open_with_flags params params! pragma_query_value pragma_update
-    prepare query_map rusqlite try_exists
-";
-
 #[test]
 fn the_files_that_reach_personal_data_make_only_the_listed_calls() -> TestResult {
     let sources = sources()?;
@@ -237,7 +223,6 @@ fn the_files_that_reach_personal_data_make_only_the_listed_calls() -> TestResult
         ("calendar/src/eventkit.rs", CALENDAR),
         ("reminders/src/eventkit.rs", REMINDERS),
         ("contacts/src/contacts_kit.rs", CONTACTS),
-        ("messages/src/store.rs", MESSAGES),
     ] {
         let source = sources.get(file).ok_or(file)?;
         let found = reached(&code_of(source));
@@ -251,32 +236,6 @@ fn the_files_that_reach_personal_data_make_only_the_listed_calls() -> TestResult
     Ok(())
 }
 
-/// Other repositories build this crate into their own readers, so the whole
-/// crate is held to one list. It works on the bytes it is given and reaches
-/// nothing else.
-const MESSAGE_TEXT: &str = "
-    Code Other Person Sender Unreadable User all and_then any as_bytes at
-    bytes chars chunk_by codes collect contains count decode ends_with
-    enumerate filter from from_le_bytes from_utf8 get holds_code
-    is_alphanumeric is_ascii is_ascii_alphanumeric is_ascii_digit
-    is_ascii_lowercase is_ascii_uppercase is_empty is_none_or is_some_and
-    is_whitespace iter len length map match_indices new next_back ok ok_or
-    or_else position replace sender_of split split_first split_once
-    strip_prefix to_lowercase to_vec trim try_from try_into unwrap_or windows
-";
-
-#[test]
-fn the_message_text_crate_uses_only_the_listed_names() -> TestResult {
-    let mut found = BTreeSet::new();
-    for (file, source) in sources()? {
-        if file.starts_with("message-text/") {
-            found.append(&mut reached(&code_of(&source)));
-        }
-    }
-    compare("message-text", &found, &listed(MESSAGE_TEXT));
-    Ok(())
-}
-
 /// Where each way out of plain Rust may appear. An empty list means nowhere.
 #[test]
 fn only_the_listed_files_leave_plain_rust() -> TestResult {
@@ -287,7 +246,7 @@ fn only_the_listed_files_leave_plain_rust() -> TestResult {
         "reminders/src/eventkit.rs",
     ];
     let unsafe_files = [&frameworks[..], &["service/src/sandbox.rs"]].concat();
-    let rules: [(&[&str], &[&str]); 10] = [
+    let rules: [(&[&str], &[&str]); 9] = [
         // `start` is the one way to a socket, and it enters the sandbox.
         (
             &["listen"],
@@ -298,7 +257,6 @@ fn only_the_listed_files_leave_plain_rust() -> TestResult {
             &["objc2", "block2", "objc2_event_kit", "objc2_contacts"],
             &frameworks,
         ),
-        (&["rusqlite"], &["messages/src/store.rs"]),
         (&["extern"], &["service/src/sandbox.rs"]),
         (&["Command"], &["service/src/socket.rs"]),
         (&["UnixListener", "UnixStream"], &["service/src/socket.rs"]),
@@ -417,8 +375,6 @@ fn each_crate_has_only_the_listed_dependencies() -> TestResult {
     let expected = [
         "mac-readers-calendar: block2 mac-readers-service objc2 objc2-event-kit objc2-foundation serde time",
         "mac-readers-contacts: block2 mac-readers-service objc2 objc2-contacts objc2-foundation serde",
-        "mac-readers-message-text: ",
-        "mac-readers-messages: mac-readers-message-text mac-readers-service rusqlite serde thiserror time",
         "mac-readers-reminders: block2 mac-readers-service objc2 objc2-event-kit objc2-foundation serde time",
         "mac-readers-service: rustix serde serde_json thiserror time tiny_http",
     ];
@@ -433,12 +389,11 @@ fn each_crate_has_only_the_listed_dependencies() -> TestResult {
 /// macOS ends a program that asks for data without the matching sentence in
 /// its `Info.plist`, so a reader with one sentence can ask for one thing.
 #[test]
-fn each_reader_names_at_most_its_one_permission() -> TestResult {
+fn each_reader_names_only_its_one_permission() -> TestResult {
     for (reader, permission) in [
-        ("calendar", Some("NSCalendarsFullAccessUsageDescription")),
-        ("reminders", Some("NSRemindersFullAccessUsageDescription")),
-        ("contacts", Some("NSContactsUsageDescription")),
-        ("messages", None),
+        ("calendar", "NSCalendarsFullAccessUsageDescription"),
+        ("reminders", "NSRemindersFullAccessUsageDescription"),
+        ("contacts", "NSContactsUsageDescription"),
     ] {
         let plist = fs::read_to_string(crates().join(reader).join("Info.plist"))?;
         let keys: Vec<_> = plist
@@ -448,7 +403,7 @@ fn each_reader_names_at_most_its_one_permission() -> TestResult {
             .map(|(key, _)| key)
             .filter(|key| !key.starts_with("CFBundle"))
             .collect();
-        assert_eq!(keys, permission.into_iter().collect::<Vec<_>>(), "{reader}");
+        assert_eq!(keys, [permission], "{reader}");
         assert!(plist.contains(&format!(
             "<string>dev.maximilianfabian.mac-readers.{reader}</string>"
         )));
