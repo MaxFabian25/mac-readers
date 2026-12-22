@@ -335,7 +335,8 @@ const doesNothingAlone = Effect.fnUntraced(function* (engine: string) {
   );
 });
 
-/** macOS must end any other program in the engine's place. */
+/** macOS must end any other program in the engine's place, and the gate does so
+ * too, because macOS leaves it alone without System Integrity Protection. */
 const startsNoOther = Effect.fnUntraced(function* (program: string) {
   const fs = yield* FileSystem.FileSystem;
   const home = yield* makeHome;
@@ -343,7 +344,7 @@ const startsNoOther = Effect.fnUntraced(function* (program: string) {
   yield* fs.copyFile(program, `${home}/${ENGINE}`);
   const { log } = yield* start(`${home}/reader`, home);
   const said = yield* soon(log, "runs another program as its engine");
-  if (!said.endsWith("messages: the engine ended: signal: 9 (SIGKILL)\n")) {
+  if (!said.endsWith("another program is in its place\n")) {
     return yield* unprotected("runs another program as its engine");
   }
 }, Effect.scoped);

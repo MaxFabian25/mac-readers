@@ -90,7 +90,14 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     frameworks: [],
     permission: [],
     entitlements: [],
-    calls: [],
+    // How it starts the engine: in a sandbox, as the program with the right hash
+    // by macOS's rule, and by its own look at what runs.
+    calls: [
+      "amfi_launch_constraint_set_spawnattr",
+      "csops",
+      "sandbox_free_error",
+      "sandbox_init",
+    ],
     // Rust's own library names the second one and uses nothing of it here.
     libraries: ["libSystem.B", "libiconv.2"],
   },
@@ -157,6 +164,13 @@ const program = Effect.gen(function* () {
     );
     if (frameworks.length > 0) {
       compare("calls", found(strings, /^([a-zA-Z]\w*:(?:\w+:)*)$/gm), calls);
+    } else if (name !== ENGINE) {
+      const imports = yield* print("/usr/bin/nm", "-u", binary);
+      compare(
+        "calls",
+        found(imports, /^_((?:amfi_|csops|sandbox_)\w*)/gm),
+        calls,
+      );
     }
     const signature = yield* print(
       "/usr/bin/codesign",

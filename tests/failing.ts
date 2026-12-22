@@ -1,4 +1,4 @@
-// Runs as a program of its own for messages-socket.test.ts, because the log of
+// Runs as a program of its own for messages-failure.test.ts, because the log of
 // the Messages reader is an open file with a number of its own. It answers as the
 // reader does, on the socket that its argument names, and fails in a way that
 // nobody planned for when it is asked for conversations.

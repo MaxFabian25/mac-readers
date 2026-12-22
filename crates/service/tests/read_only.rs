@@ -248,12 +248,12 @@ const GATE: &str = "
     InUse Io ListenError MetadataExt Needs NoFolder NotAFolder NotASocket
     NotFound OpenToOthers OsStrExt OwnedFd Path PathBuf Permissions
     PermissionsExt Result Stdio UnixListener UnixStream Write WrongOwner
-    and_then arg as_bytes as_os_str as_ptr as_raw as_raw_fd as_ref at bind
-    c_int c_short c_void canonicalize cast cast_mut clone code collect concat
-    connect contains create create_dir_all current_dir current_exe display
+    and_then arg as_bytes as_mut_ptr as_os_str as_ptr as_raw as_raw_fd as_ref at bind
+    c_int c_short c_uint c_void canonicalize cast cast_mut clone code collect concat
+    connect contains create create_dir_all current_dir current_exe default display
     empty enter env eprintln! fcntl_dupfd_cloexec fcntl_setfd fd ffi file_type
     find format! from_mode from_raw_os_error from_str_radix fs get geteuid
-    home_dir into_iter io is_dir is_socket join kind len listen
+    home_dir id into_iter io is_dir is_socket join kill kind len listen
     log_location_only mac_readers_service map map_err mode net new null
     null_mut ok ok_or ok_or_else option_env! os other output panic parent path
     piped posix_spawn posix_spawn_file_actions_adddup2
@@ -261,7 +261,7 @@ const GATE: &str = "
     posix_spawnattr_init posix_spawnattr_setflags posix_spawnattr_t pre_exec
     process ptr remove_file replace rules sandbox self set_permissions socket
     spawn start status std stdin stdout step_by success symlink_metadata take
-    then to_owned to_string to_string_lossy trim_ascii_end uid unix
+    then_some to_owned to_string to_string_lossy trim_ascii_end try_from try_into uid unix
     unwrap_or_else wait with_file_name write_all
 ";
 

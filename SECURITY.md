@@ -48,9 +48,9 @@ The readers are signed so that macOS doesn't load another program's code into th
 The Messages reader is two programs. Bun obeys the settings of whoever starts it before any code of a program made with it runs, so such a program must not hold a permission:
 
 - `mac-readers-messages` is a small program in Rust. It holds the permission, reads nothing and starts the other one, which macOS then lets read what the first may read. It passes on no setting, no argument and no open file but the log.
-- `mac-readers-messages-engine` is made with Bun and reads the messages. It is in the sandbox before its first instruction. The first program holds its hash, and macOS ends any other program in its place before that runs, also with `--sign`. Started without the first program, it has no permission.
+- `mac-readers-messages-engine` is made with Bun and reads the messages. It is in the sandbox before its first instruction. The first program holds its hash. macOS starts no other program in its place, also with `--sign`, and the first program looks for itself and ends any other one. Started without the first program, it has no permission.
 
-This needs macOS 14.4 or later. Before the installer puts a new Messages reader in place, it tries all of this but the permission itself with a made-up database, and it installs nothing if one part fails.
+This needs macOS 14.4 or later, and System Integrity Protection too: while that is off, macOS checks no hash and only the first program does. Before the installer puts a new Messages reader in place, it tries all of this but the permission itself with a made-up database, and it installs nothing if one part fails.
 
 A program that runs under your account can replace a reader's socket with its own. It gets no permission and none of your data that way, but your agent would take its answers for yours. mac-readers doesn't notice this.
 

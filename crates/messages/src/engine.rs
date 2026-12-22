@@ -1,8 +1,9 @@
 //! Starts the engine. macOS checks that it is the program this gate was built
-//! for, and it is in the sandbox before its first instruction.
+//! for, and the gate looks for itself. The engine is in the sandbox before its
+//! first instruction.
 #![allow(unsafe_code)]
 
-use std::ffi::{CStr, CString, c_int, c_short, c_void};
+use std::ffi::{CStr, CString, c_int, c_short, c_uint, c_void};
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
@@ -25,8 +26,9 @@ const NAME: &CStr = c"mac-readers-messages-engine";
 const SOCKET: c_int = 3;
 const LOG: c_int = 4;
 
-/// The engine's code hash, which `codesign` calls its `CDHash`. macOS ends the
-/// engine if any other program is in its place.
+/// The hash by which macOS knows a program. `codesign` calls it `CDHash`.
+type Code = [u8; 20];
+/// The engine's, and no other program may be in its place.
 const CODE: Option<&str> = option_env!("MAC_READERS_ENGINE_CODE");
 /// What Apple's `codesign` and `LightweightCodeRequirements` write for "the
 /// program with this code hash", before and after the hash.
@@ -36,6 +38,8 @@ const AFTER: &[u8] = b"\x30\x09\x0c\x04vers\x02\x01\x01";
 /// `POSIX_SPAWN_SETEXEC` and `POSIX_SPAWN_CLOEXEC_DEFAULT` in `<spawn.h>`: turn
 /// this process into the program, and close every file that is not named.
 const FLAGS: c_short = 0x4040;
+/// `CS_OPS_CDHASH` in `<sys/codesign.h>`: the hash of a process's program.
+const CODE_OF: c_uint = 5;
 
 unsafe extern "C" {
     /// Behind Apple's `Process.launchRequirement`, from macOS 14.4.
@@ -44,15 +48,41 @@ unsafe extern "C" {
         requirement: *const c_void,
         length: usize,
     ) -> c_int;
+    fn csops(process: c_int, what: c_uint, answer: *mut c_void, length: usize) -> c_int;
 }
 
-fn requirement() -> Option<Vec<u8>> {
+fn code() -> Option<Code> {
     let code = CODE?;
     let hash = (0..code.len())
         .step_by(2)
         .map(|at| u8::from_str_radix(code.get(at..at + 2)?, 16).ok())
         .collect::<Option<Vec<_>>>()?;
-    (hash.len() == 20).then(|| [BEFORE, &hash, AFTER].concat())
+    hash.try_into().ok()
+}
+
+/// The rule for macOS: start no program but the one with this hash.
+fn only(code: &Code) -> Vec<u8> {
+    [BEFORE, code, AFTER].concat()
+}
+
+/// The hash of the program that `process` runs, whatever is in its file by now.
+fn code_of(process: &Child) -> Option<Code> {
+    let pid = c_int::try_from(process.id()).ok()?;
+    let mut code = Code::default();
+    // SAFETY: `code` is live and as long as the length says.
+    let failed = unsafe { csops(pid, CODE_OF, code.as_mut_ptr().cast(), code.len()) };
+    (failed == 0).then_some(code)
+}
+
+/// Gives `engine` back if its program has the hash `code`, and ends it if not.
+/// macOS does not apply its own rule while System Integrity Protection is off.
+fn checked(mut engine: Child, code: &Code) -> io::Result<Child> {
+    if code_of(&engine).as_ref() == Some(code) {
+        return Ok(engine);
+    }
+    let _ = engine.kill();
+    engine.wait()?;
+    Err(io::Error::other("another program is in its place"))
 }
 
 /// The rules for reading the one database, and what macOS and Bun need to start:
@@ -124,8 +154,8 @@ fn become_engine(program: &CStr, requirement: &[u8], socket: c_int) -> io::Error
 /// Starts the engine beside this program, answering on `listener`. It reads
 /// nothing before it gets a path through its standard input.
 pub fn start(home: &Path, listener: &UnixListener) -> io::Result<Child> {
-    let requirement =
-        requirement().ok_or_else(|| io::Error::other("this gate was built without its engine"))?;
+    let code = code().ok_or_else(|| io::Error::other("this gate was built without its engine"))?;
+    let requirement = only(&code);
     let program = std::env::current_exe()?
         .canonicalize()?
         .with_file_name(NAME.to_string_lossy().as_ref());
@@ -152,5 +182,68 @@ pub fn start(home: &Path, listener: &UnixListener) -> io::Result<Child> {
     }
     command
         .spawn()
+        .and_then(|engine| checked(engine, &code))
         .map_err(|error| io::Error::other(format!("cannot start the engine: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::ExitStatusExt;
+
+    use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// Any program can stand in for the engine here. It waits for its input.
+    const OTHER: &CStr = c"/bin/cat";
+
+    /// Starts it as the engine, with the rule for `code`.
+    fn start_other(code: Option<Code>) -> io::Result<Child> {
+        let mut command = Command::new(OTHER.to_string_lossy().as_ref());
+        command.stdin(Stdio::piped()).stdout(Stdio::null());
+        if let Some(rule) = code.as_ref().map(only) {
+            // SAFETY: the child makes system calls and uses no lock of this process.
+            unsafe {
+                command.pre_exec(move || Err(become_engine(OTHER, &rule, 0)));
+            }
+        }
+        command.spawn()
+    }
+
+    /// The hash of that program, and one that no program has.
+    fn right_and_wrong() -> Result<(Code, Code), Box<dyn std::error::Error>> {
+        let mut any = start_other(None)?;
+        let right = code_of(&any).ok_or("no hash")?;
+        any.wait()?;
+        let mut wrong = right;
+        wrong[19] ^= 1;
+        Ok((right, wrong))
+    }
+
+    #[test]
+    fn macos_starts_only_the_program_with_the_right_hash() -> TestResult {
+        let (right, wrong) = right_and_wrong()?;
+        assert!(start_other(Some(right))?.wait()?.success());
+        let ended = start_other(Some(wrong))?.wait()?;
+        // Without this protection macOS applies no such rule.
+        let status = Command::new("/usr/bin/csrutil").arg("status").output()?;
+        let protected = String::from_utf8(status.stdout)?.contains("status: enabled");
+        assert_eq!(
+            ended.signal(),
+            protected.then_some(libc::SIGKILL),
+            "{ended}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_gate_ends_a_program_with_another_hash() -> TestResult {
+        let (right, wrong) = right_and_wrong()?;
+        // macOS lets both start, so only the gate can end one.
+        let mut engine = checked(start_other(Some(right))?, &right)?;
+        assert!(engine.try_wait()?.is_none(), "it was ended");
+        engine.wait()?;
+        assert!(checked(start_other(Some(right))?, &wrong).is_err());
+        Ok(())
+    }
 }

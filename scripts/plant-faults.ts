@@ -232,11 +232,6 @@ const PLANTS: ReadonlyArray<Plant> = [
       "                    if true { (*libc::_NSGetEnviron()).cast_const() } else { settings.as_ptr() },\n",
     ],
     [
-      "can be any program",
-      "            amfi_launch_constraint_set_spawnattr(\n",
-      "            (|_, _: *const c_void, _| 0)(\n",
-    ],
-    [
       "runs outside the sandbox",
       "enter(Engine(program.clone()), home.clone())",
       "Ok::<(), String>(())",
@@ -263,6 +258,22 @@ const PLANTS: ReadonlyArray<Plant> = [
     ],
   ].map(([what = "", from = "", to = ""]) =>
     plant(`the engine ${what}`, GATE, from, to, finished(PROBE)),
+  ),
+  // macOS applies its rule only with System Integrity Protection, which is off
+  // where these faults are planted for a pull request. So this looks for the call.
+  plant(
+    "macOS gets no rule for the engine",
+    GATE,
+    "            amfi_launch_constraint_set_spawnattr(\n",
+    "            (|_, _: *const c_void, _| 0)(\n",
+    binaries("mac-readers-messages: calls"),
+  ),
+  plant(
+    "the gate takes any program for its engine",
+    GATE,
+    "if code_of(&engine).as_ref() == Some(code) {",
+    "if code_of(&engine).is_some() && !code.is_empty() {",
+    finished(PROBE),
   ),
   plant(
     "the gate keeps its permission in use",
@@ -711,7 +722,7 @@ const sign`,
     "src/messages/no-words.ts",
     'process.on("uncaughtException", stop);\n',
     "",
-    bun("messages-socket", "never puts its words in the log"),
+    bun("messages-failure", "never puts its words in the log"),
   ),
   // A failure never looks like an empty answer.
   plant(
