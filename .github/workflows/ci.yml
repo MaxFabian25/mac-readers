@@ -26,8 +26,20 @@ jobs:
       test-command: bun run check && bun run check faults
       pull-request-test-command: ${{ github.run_attempt == 1 && 'bun run check pr' || '' }}
 
+  # The oldest macOS that the readers support.
+  macos-15:
+    name: Check on macOS 15
+    uses: MaxFabian25/effect-config/.github/workflows/run-tests.yml@780536a40544131dabc8b9bac48bc36f295e71a8
+    with:
+      runs-on: macos-15
+      timeout-minutes: 30
+      test-timeout-minutes: 30
+      bun-version: "1.5.0"
+      setup-command: bun install --frozen-lockfile && bun run setup
+      test-command: bun run check
+
   main:
-    needs: check
+    needs: [check, macos-15]
     if: always() && github.ref == 'refs/heads/main' && !startsWith(github.event_name, 'pull_request')
     permissions:
       actions: read

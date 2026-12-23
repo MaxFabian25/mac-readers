@@ -32,7 +32,9 @@ You ask your agent: "Is anything in the way of dinner on Thursday?" It calls `re
 
 ## Install
 
-You need macOS 14.4 or later, [Bun](https://bun.sh) 1.5.0 or later, [Rust](https://rustup.rs) and Apple's command line tools (`xcode-select --install`). The readers are built on your own Mac from code that you can read. They are written in Rust, except for the part that reads your messages, which is written in TypeScript with [Effect](https://effect.website). Only Bun's own part of that program comes ready-made, and its checksum is pinned in `bun.lock`.
+You need a Mac with Apple silicon and macOS 15 or later, [Bun](https://bun.sh) 1.5.0 or later, and Apple's command line tools of version 16.3 or later (`xcode-select --install`). For an older Mac, see [Older Macs](#older-macs).
+
+The readers are built on your own Mac from code that you can read. They are written in [Blood](https://github.com/anomalyco/blood), except for the part that reads your messages, which is written in TypeScript with [Effect](https://effect.website). Two things come ready-made: the Blood compiler, which the first build downloads, and Bun's own part of the program that reads your messages. The checksums of both are pinned in this repository.
 
 1. Download, build and start the readers. The installer checks with GitHub that your copy matches the `tested` branch, which advances after all the checks pass. Leave out the readers you don't want:
 
@@ -59,6 +61,10 @@ If something doesn't work, run `~/.mac-readers/bin/mac-readers doctor`. It lets 
 To update, run `git pull --ff-only` in the same folder and then repeat the last two commands of step 1. If you cloned `main`, run `git fetch origin` and `git switch tested` first. A reader that hasn't changed keeps running and keeps its permission as long as you install from the same folder. A new version of Bun on your Mac changes no reader, because the Messages reader is built with a Bun of its own.
 
 To remove everything, run `~/.mac-readers/bin/mac-readers uninstall`, or add the name of one reader to remove only that one. The folder you downloaded, the entries in System Settings and the server in your agent stay until you remove them yourself.
+
+### Older Macs
+
+The compiler of the readers doesn't support Intel Macs or macOS 14. The last version for them is on the branch `older-macs`. It needs macOS 14.4 or later and [Rust](https://rustup.rs), and it gets no updates. Install it as above, with `--branch older-macs` in place of `--branch tested`.
 
 ## What each tool returns
 
@@ -97,8 +103,9 @@ Any program that runs under your own account on the Mac can ask the readers the 
   - from a short number or a named sender: a code with letters in it that comes without a word such as "code", and a sign-in link without one
   - from anyone: a code of more than eight digits, one with small letters or without any digit, one of letters and digits that is shorter than five characters or split by a space, and short groups of digits joined by something else than one space or dash, such as `482/913` (it does catch `482.913`)
 - Apple doesn't document the Messages database. If a macOS update renames or removes something that the reader needs, the reader says so and returns nothing. If an update changes only what a value means, an answer can be wrong or empty.
-- When an update changes a reader, or when you install from another folder, the reader loses its permission, because it is signed without a paid Apple certificate. macOS then asks you again, and you add the Messages reader to the Full Disk Access list again. If you have a certificate, add `--sign "NAME"` to `install` each time, and the permission stays.
-- The tests ran on macOS 26 and 27 with Apple silicon and with made-up data. The readers for Calendar, Reminders and Contacts have also been tried on the real data of one Mac with macOS 27. The Messages reader has not. It replaces one in Rust that was, and the two gave the same answers on the same made-up databases. Nobody has tried any of them on real data on an older version, or at all on an Intel Mac.
+- When an update changes a reader, or when you install from another folder, the reader loses its permission, because it is signed without a paid Apple certificate. macOS then asks you again, and you add the Messages reader to the Full Disk Access list again. An update of Apple's command line tools can change a reader too, the next time you install. If you have a certificate, add `--sign "NAME"` to `install` each time, and the permission stays.
+- The tests ran on macOS 15, 26 and 27 with made-up data. Nobody has tried these readers on real data yet. They replace readers in Rust that were tried on the real data of one Mac with macOS 27, and both gave the same answers on the same made-up data.
+- Blood is a new language, and its compiler is an early version. A mistake in the compiler could end up in a reader. The tests therefore also try the finished programs.
 - The Messages reader takes about 42 MB on disk and 35 MB of memory, because it holds the parts of Bun that it runs on.
 
 ## Contributing
