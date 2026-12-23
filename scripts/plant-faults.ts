@@ -673,6 +673,28 @@ const sign`,
     "    let _ = try { service.Clients.send(2, id, id.len())? } catch { std.os.Errno { .. } => 0 }\n    let status = EventKit.event_status(event)\n",
     bun("blood-source", "only the listed calls write"),
   ),
+  ...[
+    [
+      "a title in the log, with a space before the bracket",
+      '    service.log ("calendar", id)\n',
+    ],
+    [
+      "a title in the log, by a call on two lines",
+      "    let _ = try { service.Clients\n        .send(2, id, id.len())? } catch { std.os.Errno { .. } => 0 }\n",
+    ],
+    [
+      "a proof of the sandbox that nobody gave, on two lines",
+      "    let inside = service.Inside {\n        listener: 3 }\n",
+    ],
+  ].map(([label = "", line = ""]) =>
+    plant(
+      label,
+      "blood/calendar/eventkit.blood",
+      "    let status = EventKit.event_status(event)\n",
+      `${line}    let status = EventKit.event_status(event)\n`,
+      bun("blood-source", "no line writes a listed call in another way"),
+    ),
+  ),
   plant(
     "a title in the log, where C has a comment",
     "blood/calendar/eventkit.blood",
