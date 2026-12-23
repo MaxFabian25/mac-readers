@@ -666,6 +666,20 @@ const sign`,
     'log(reader, "GET $path ${reply.body}")',
     bun("blood-source", LOGS),
   ),
+  plant(
+    "a title in the log, by another call",
+    "blood/calendar/eventkit.blood",
+    "    let status = EventKit.event_status(event)\n",
+    "    let _ = try { service.Clients.send(2, id, id.len())? } catch { std.os.Errno { .. } => 0 }\n    let status = EventKit.event_status(event)\n",
+    bun("blood-source", "only the listed calls write"),
+  ),
+  plant(
+    "a title in the log, where C has a comment",
+    "blood/calendar/eventkit.blood",
+    "    let status = EventKit.event_status(event)\n",
+    '    let _ = "/*"\n    service.log("calendar", id)\n    let _ = "*/"\n    let status = EventKit.event_status(event)\n',
+    bun("blood-source", LOGS),
+  ),
   ...[
     [
       "a reply",
@@ -862,6 +876,33 @@ const sign`,
       "lets nobody wait for a client that does not read or finish",
     ),
   ),
+  plant(
+    "a reply is cut as text",
+    "blood/service/serve.blood",
+    "    let whole: [u8] = client.reply\n",
+    "    let whole = client.reply\n",
+    rehearsed(
+      "readers-service",
+      "sends a long reply whole when a cut falls inside a letter",
+    ),
+    {
+      file: "blood/service/serve.blood",
+      from: "    let rest = whole[",
+      to: "    let rest: [u8] = whole[",
+    },
+  ),
+  plant(
+    "half an emoji in a title fails the whole list",
+    "blood/apple/foundation.blood",
+    "Foundation.encoded(text, UTF16, true)",
+    "Foundation.encoded(text, 4, true)",
+    bloodTest("a text with half an emoji still says the rest"),
+    {
+      file: "blood/apple/foundation.blood",
+      from: "    std.utf16.utf16_to_utf8_lossy(units)\n",
+      to: "    try { std.text.from_utf8(bytes)? } catch { std.Malformed { .. } => fail Nothing {} }\n",
+    },
+  ),
   // What an agent may see.
   ...[
     [
@@ -977,6 +1018,13 @@ const sign`,
     "objc.end_autoreleased(move zone); all_day }",
     "objc.end_autoreleased(move zone); false }",
     bloodTest("a reminder is due when its parts say"),
+  ),
+  plant(
+    "a reader keeps the time zone that it started in",
+    "blood/apple/foundation.blood",
+    "    Foundation.forget_zone(Foundation.zone_class())\n",
+    "",
+    bloodTest("another time zone is seen without a restart"),
   ),
   ...[
     [

@@ -149,9 +149,11 @@ priv fn deliver(given: Option<objc.Id<Reminders>>, answer: apple.Answer, store: 
 }
 
 pub fn read_reminders(from: Option<f64>, to: Option<f64>, nanoseconds: i64) -> Fetched needs { EventKit, apple.Foundation, apple.Waiting, objc.AutoreleasePool, objc.ObjcArc, objc.BlockRuntime } {
-    let store = EventKit.new_store(EventKit.store_class())
-    defer objc.release(move store)
-    objc.with_autorelease_pool({ => fetch_in(store, from, to, nanoseconds) })
+    objc.with_autorelease_pool({ =>
+        let store = EventKit.new_store(EventKit.store_class())
+        defer objc.release(move store)
+        fetch_in(store, from, to, nanoseconds)
+    })
 }
 
 priv fn fetch_in(store: objc.Retained<Store>, from: Option<f64>, to: Option<f64>, nanoseconds: i64) -> Fetched needs { EventKit, apple.Foundation, apple.Waiting, objc.AutoreleasePool, objc.ObjcArc, objc.BlockRuntime } {

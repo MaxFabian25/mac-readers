@@ -125,9 +125,11 @@ priv fn names_in(store: objc.Retained<Store>, handle: Handle, found: apple.Found
 
 /// Each read opens a store of its own, so no cache outlives one request.
 pub fn read_names(handle: Handle) -> Vec<RawName> needs { ContactsKit, apple.Foundation, apple.Waiting, objc.AutoreleasePool, objc.ObjcArc, objc.BlockRuntime, std.mem.Arena } fails { apple.Nothing } {
-    let store = ContactsKit.new_store(ContactsKit.store_class())
-    defer objc.release(move store)
-    let found = apple.Waiting.new_list(apple.Waiting.list_class())
-    defer apple.Waiting.release_list(found)
-    objc.with_autorelease_pool({ => names_in(store, handle, found)? })
+    objc.with_autorelease_pool({ =>
+        let store = ContactsKit.new_store(ContactsKit.store_class())
+        defer objc.release(move store)
+        let found = apple.Waiting.new_list(apple.Waiting.list_class())
+        defer apple.Waiting.release_list(found)
+        names_in(store, handle, found)?
+    })
 }

@@ -27,7 +27,11 @@ const files = new Map(
       path,
       fs
         .readFileSync(`${BLOOD}/${path}`, "utf8")
-        .replace(/^\s*\/\/.*$|\/\*[\s\S]*?\*\//gm, ""),
+        // Blood has no comments between /* and */, so code there would run.
+        .replace(
+          path.endsWith(".c") ? /\/\*[\s\S]*?\*\//g : /^\s*\/\/.*$/gm,
+          "",
+        ),
     ]),
 );
 /** The same without what stands between quotes. */
@@ -268,20 +272,40 @@ test("the calls that could open more name what they open", () => {
   const calls = [...files].flatMap(([path, source]) =>
     [
       ...source.matchAll(
-        /(?:"(?:open|read|socket)"$|\b(?:Launch|Clients|Sockets)\.(?:open|read|socket)\(.*?\))/gm,
+        /(?:= "(?:open|read|socket)"|\b(?:Launch|Clients|Sockets)\.(?:open|read|socket)\(.*?\))/gm,
       ),
     ].map(([call]) => `${path} ${call}`),
   );
   expect(calls.sort()).toEqual(
     [
-      'messages/engine.blood "open"',
-      'messages/engine.blood "read"',
+      'messages/engine.blood = "open"',
+      'messages/engine.blood = "read"',
       'messages/engine.blood Launch.open(c"/dev/null", 1, 0)',
       "messages/engine.blood Launch.read(failed, mut error, 1)",
-      'service/serve.blood "read"',
+      'service/serve.blood = "read"',
       "service/serve.blood Clients.read(client.fd, mut part, 16384)",
-      'service/socket.blood "socket"',
+      'service/socket.blood = "socket"',
       "service/socket.blood Sockets.socket(1, 1, 0)",
+    ].sort(),
+  );
+});
+
+// What was read leaves a reader in a reply and in no other way.
+test("only the listed calls write", () => {
+  const calls = [...files].flatMap(([path, source]) =>
+    [...source.matchAll(/= "write"|\b\w+\.(?:send|write)\b(?:\(.*?\))?/gm)].map(
+      ([call]) => `${path} ${call}`,
+    ),
+  );
+  expect(calls.sort()).toEqual(
+    [
+      'messages/engine.blood = "write"',
+      "messages/engine.blood Launch.write(failure, [error.to_u8()",
+      "messages/main.blood Launch.write(engine.input, database, database.len()",
+      'service/log.blood = "write"',
+      "service/log.blood LogFile.write(2, whole, whole.len()",
+      'service/serve.blood = "write"',
+      "service/serve.blood Clients.send(client.fd, rest, rest.len()",
     ].sort(),
   );
 });

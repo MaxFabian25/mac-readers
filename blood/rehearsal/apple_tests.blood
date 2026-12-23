@@ -113,3 +113,29 @@ test "a wait ends when nobody answers, and an answer in time is seen" {
         given.end()
     }
 }
+
+extern service Texts {
+    @objc_class("NSString") fn texts() -> objc.ObjcClass
+    @objc("stringWithCharacters:length:") fn text(cls: objc.ObjcClass, @ptr units: [u16], len: u64) -> objc.Id<objc.NsString>
+}
+
+test "a text with half an emoji still says the rest" {
+    provide { Texts, apple.Foundation, objc.Runtime, objc.DarwinAutoreleasePool, objc.TryRuntime } {
+        for (units, written) in [([0x41u16, 0xD83C, 0x42, 0], "A\u{FFFD}B\u{0}"), ([0xE6, 0xD83C, 0xDF89, 0x3042], "æ🎉あ"), ([0xFEFF, 0xDF89, 0x41, 0xD83C], "\u{FEFF}\u{FFFD}A\u{FFFD}")] {
+            let text = Texts.text(Texts.texts(), units, 4)
+            defer objc.end_autoreleased(move text)
+            assert (try { apple.copied(text)? } catch { apple.Nothing {} => "a failure" }) == written
+        }
+    }
+}
+
+extern service Settings { fn set(name: std.ffi.CStr, value: std.ffi.CStr, again: i32) -> i32 = "setenv" }
+
+test "another time zone is seen without a restart" {
+    provide { Settings, apple.Foundation, objc.Runtime, objc.DarwinAutoreleasePool, objc.TryRuntime } {
+        for (name, ahead) in [(c"Asia/Tokyo", 32_400i64), (c"America/New_York", -18_000)] {
+            assert Settings.set(c"TZ", name, 1) == 0
+            assert apple.mac_offset(1_796_860_800.0) == ahead
+        }
+    }
+}

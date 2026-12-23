@@ -12,9 +12,9 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
-            "NSArray", "NSDateComponents", "NSTimeZone", "array", "new", "setDay:", "setHour:",
-            "setMinute:", "setMonth:", "setTimeZone:", "setYear:", "timeZoneWithName:",
-            "usleep",
+            "NSArray", "NSDateComponents", "NSString", "NSTimeZone", "array", "new", "setDay:",
+            "setHour:", "setMinute:", "setMonth:", "setTimeZone:", "setYear:", "setenv",
+            "stringWithCharacters:length:", "timeZoneWithName:", "usleep",
         ]
     }
 }

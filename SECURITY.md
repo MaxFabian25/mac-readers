@@ -82,7 +82,7 @@ Two things stay open for those three readers:
 
 ### The code that you download
 
-The readers are built on your Mac from this repository. The first build downloads the Blood compiler from its project on GitHub, and `src/blood.ts` holds the version and the checksum that it must have. A compiler can put anything into the programs that it builds, so by installing the readers you trust that project. The Messages reader also holds Effect and parts of Bun, whose versions and checksums are in `bun.lock`. The command is built from Effect with the Bun that is on your Mac. Nothing is downloaded after the installation, and mac-readers doesn't update itself.
+The readers are built on your Mac from this repository. The first build downloads the Blood compiler from its project on GitHub, and `src/blood.ts` holds the version and the checksum that it must have. It also downloads the part of the same project that calls Apple's frameworks, and `blood/package.lock` holds its commit and checksum. A compiler can put anything into the programs that it builds, so by installing the readers you trust that project. The Messages reader also holds Effect and parts of Bun, whose versions and checksums are in `bun.lock`. The command is built from Effect with the Bun that is on your Mac. Nothing is downloaded after the installation, and mac-readers doesn't update itself.
 
 ## What ends up in a log
 

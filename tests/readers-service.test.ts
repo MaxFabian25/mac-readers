@@ -113,6 +113,20 @@ describe("the server", () => {
     expect(await reply.promise).toEndWith(OK);
   });
 
+  // macOS takes a few kilobytes at a time, and the three names move where that
+  // cuts the three bytes of a letter.
+  test("sends a long reply whole when a cut falls inside a letter", async () => {
+    await using reader = rehearse("calendar");
+    expect(await reader.starts()).toBe(true);
+    for (const start of ["", "x", "xx"]) {
+      const name = start + "あ".repeat(100_000);
+      reader.hold({ calendars: [{ id: "calendar-1", name, account: "æ" }] });
+      const { status, body } = await reader.get("/v1/calendars");
+      expect(status).toBe(200);
+      expect(body.calendars?.[0]?.name === name).toBe(true);
+    }
+  });
+
   test("answers many at once and refuses what is no request", async () => {
     await using reader = rehearse("odd");
     expect(await reader.starts()).toBe(true);

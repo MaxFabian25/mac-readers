@@ -113,7 +113,10 @@ priv fn hear(mut client: Client, reader: str, routes: Vec<str>, route: |Request|
 }
 
 priv fn answer(mut client: Client, reader: str) needs { Clients, LogFile, Mac, Sockets } {
-    let rest: [u8] = client.reply[client.taken..client.reply.len()]
+    // Bytes, because a client can take half of a letter, and Blood traps on such a cut of a
+    // `str`.
+    let whole: [u8] = client.reply
+    let rest = whole[client.taken..whole.len()]
     let len = try { Clients.send(client.fd, rest, rest.len())? } catch {
         std.os.Errno { code } => {
             if code == EAGAIN || code == EINTR { return }
