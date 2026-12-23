@@ -1,0 +1,128 @@
+namespace service
+
+@repr(C) @derive(Copy)
+pub struct Watched { fd: i32, wanted: i16, ready: i16 }
+
+pub extern service Clients {
+    fn poll(@ptr mut watched: [Watched], count: u32, milliseconds: i32) -> i32 fails { std.os.Errno } = "poll"
+    fn accept(listener: i32, address: Option<std.ffi.Ptr<u8>>, len: Option<std.ffi.Ptr<u8>>) -> i32 fails { std.os.Errno } = "accept"
+    fn set(fd: i32, level: i32, name: i32, @ptr value: [i32], len: u32) -> i32 fails { std.os.Errno } = "setsockopt"
+    fn read(fd: i32, @ptr mut to: [u8], len: u64) -> i64 fails { std.os.Errno } = "read"
+    fn send(fd: i32, @ptr from: [u8], len: u64) -> i64 fails { std.os.Errno } = "write"
+    fn now(clock: i32) -> u64 = "clock_gettime_nsec_np"
+}
+
+priv const EINTR: i32 = 4
+priv const EINVAL: i32 = 22
+priv const EPIPE: i32 = 32
+priv const EAGAIN: i32 = 35
+priv const ECONNABORTED: i32 = 53
+priv const ECONNRESET: i32 = 54
+priv const READABLE: i16 = 1
+priv const WRITABLE: i16 = 4
+
+priv const MOST_CLIENTS: u64 = 64
+/// A client that neither sends nor reads for so long is dropped. In nanoseconds.
+priv const PATIENCE: u64 = 30_000_000_000
+
+/// One client. It sends its request, and then it takes `reply`, which is empty until then.
+priv struct Client { fd: i32, sent: std.bytes.Bytes, reply: str, taken: u64, until: u64, gone: bool }
+
+/// `CLOCK_UPTIME_RAW`, which stands still while the Mac sleeps.
+priv fn now() -> u64 needs { Clients } { Clients.now(8) }
+
+/// The log gets the path, if it is one of `routes`, and the status of each request, never
+/// a query or a body.
+pub fn serve(inside: Inside, reader: str, routes: Vec<str>, route: |Request| -> Reply) needs { Clients, LogFile, Mac, Sockets } fails { Stop } {
+    let listener = inside.listener
+    try {
+        do_not_wait(listener)?
+        let clients: Vec<Client> = []
+        while true {
+            let watched = wait(listener, clients)?
+            for i in 0..clients.len() {
+                if watched[i].ready == 0 { clients[i].gone = now() > clients[i].until }
+                else if clients[i].reply.is_empty() { hear(mut clients[i], reader, routes, route) }
+                else { answer(mut clients[i], reader) }
+            }
+            for client in clients { if client.gone { let _ = Sockets.close(client.fd) } }
+            clients.retain { client => !client.gone }
+            if watched[watched.len() - 1].ready != 0 { welcome(listener, mut clients)? }
+        }
+    } catch { std.os.Errno { code } => fail Stop { reason: "cannot wait for clients: ${error_text(code)}" } }
+}
+
+/// `F_SETFL` and `O_NONBLOCK`: a call that would wait gives `EAGAIN` instead.
+priv fn do_not_wait(fd: i32) needs { Sockets } fails { std.os.Errno } { let _ = Sockets.control(fd, 4, 4)? }
+
+/// Waits until a client or, as the last one, the listener has something to do. It looks
+/// up once a second while there are clients, to drop those that ran out of time.
+priv fn wait(listener: i32, clients: Vec<Client>) -> Vec<Watched> needs { Clients } fails { std.os.Errno } {
+    let watched: Vec<Watched> = []
+    for client in clients { watched.push(Watched { fd: client.fd, wanted: if client.reply.is_empty() { READABLE } else { WRITABLE }, ready: 0 }) }
+    // macOS skips a negative number.
+    watched.push(Watched { fd: if clients.len() < MOST_CLIENTS { listener } else { -1 }, wanted: READABLE, ready: 0 })
+    let count = watched.len().to_u32()
+    try { let _ = Clients.poll(mut watched, count, if clients.is_empty() { -1 } else { 1000 })? } catch {
+        std.os.Errno { code } => if code != EINTR { fail std.os.Errno { code } }
+    }
+    watched
+}
+
+priv fn welcome(listener: i32, mut clients: Vec<Client>) needs { Clients, Sockets } fails { std.os.Errno } {
+    while clients.len() < MOST_CLIENTS {
+        let fd = try { Clients.accept(listener, .None, .None)? } catch {
+            std.os.Errno { code } => { if code == EAGAIN || code == EINTR || code == ECONNABORTED { return }; fail std.os.Errno { code } }
+        }
+        do_not_wait(fd)?
+        // `SOL_SOCKET` and `SO_NOSIGPIPE`: writing to a client that left gives an error and
+        // does not end the reader. For one that left already, macOS gives EINVAL here.
+        try { let _ = Clients.set(fd, 0xFFFF, 0x1022, [1], 4)? } catch {
+            std.os.Errno { code } => { let _ = Sockets.close(fd); if code != EINVAL { fail std.os.Errno { code } }; continue }
+        }
+        clients.push(Client { fd, sent: std.bytes.Bytes.new(), reply: "", taken: 0, until: now() + PATIENCE, gone: false })
+    }
+}
+
+priv fn hear(mut client: Client, reader: str, routes: Vec<str>, route: |Request| -> Reply) needs { Clients, LogFile, Mac, Sockets } {
+    let part: [u8; 16384] = [0; 16384]
+    let len = try { Clients.read(client.fd, mut part, 16384)? } catch {
+        std.os.Errno { code } => { client.gone = code != EAGAIN && code != EINTR; return }
+    }
+    if len == 0 { client.gone = true; return }
+    client.sent.push_bytes(part[0..len.to_u64()])
+    client.until = now() + PATIENCE
+    match Arrived.from(client.sent.view_of()) {
+        .Part => ()
+        .Bad => {
+            log(reader, "unknown request 400")
+            client.reply = Reply.failure(400, "badRequest", "this is not an HTTP request that a reader understands").bytes("GET")
+            answer(mut client, reader)
+        }
+        .Whole { request } => {
+            let reply = route(request)
+            let path = request.path()
+            if request.method == "GET" && routes.contains(path) { log(reader, "GET $path ${reply.status}") }
+            // Another method or path can hold anything, also a name.
+            else { log(reader, "unknown request ${reply.status}") }
+            client.reply = reply.bytes(request.method)
+            client.until = now() + PATIENCE
+            answer(mut client, reader)
+        }
+    }
+}
+
+priv fn answer(mut client: Client, reader: str) needs { Clients, LogFile, Mac, Sockets } {
+    let rest: [u8] = client.reply[client.taken..client.reply.len()]
+    let len = try { Clients.send(client.fd, rest, rest.len())? } catch {
+        std.os.Errno { code } => {
+            if code == EAGAIN || code == EINTR { return }
+            client.gone = true
+            if code != EPIPE && code != ECONNRESET { log(reader, "could not send the reply: ${error_text(code)}") }
+            return
+        }
+    }
+    client.taken = client.taken + len.to_u64()
+    client.until = now() + PATIENCE
+    client.gone = client.taken == client.reply.len()
+}

@@ -1,0 +1,66 @@
+/// The Contacts reader's routes: `GET /v1/health` and
+/// `/v1/names?handle=A[&handle=B...]`, which answers the contact name of each phone
+/// number or email address it is given. No route lists contacts.
+namespace contacts
+
+pub const READER: str = "contacts"
+
+pub fn routes() -> Vec<str> { ["/v1/health", "/v1/names"] }
+
+priv const MAX_HANDLES: u64 = 50
+
+/// A number from the range kept for fiction, so nobody has it.
+priv const NOBODY: str = "+12025550100"
+
+pub service Source {
+    fn access() -> service.Access;
+    fn matches(handle: Handle) -> Vec<RawName> fails { apple.Nothing };
+}
+
+@derive(std.Json)
+priv struct Name { handle: str, name: Option<str> }
+
+@derive(std.Json)
+priv struct Names { version: u32, names: Vec<Name> }
+
+priv fn handles(query: str) -> Vec<Handle> fails { service.Refused } {
+    let found: Vec<Handle> = []
+    for (key, value) in service.pairs(query) {
+        if key != "handle" { fail service.Refused { detail: "unknown query parameter `$key`; only `handle` is accepted" } }
+        let handle: Option<Handle> = match service.percent_decode(value) { .Some(text) => Handle.parse(text), .None => .None }
+        let .Some(handle) = handle else {
+            fail service.Refused { detail: "`handle` number ${found.len() + 1} is not a phone number (+ and 3 to 15 digits) or an email address" }
+        }
+        found.push(handle)
+    }
+    if found.is_empty() || found.len() > MAX_HANDLES { fail service.Refused { detail: "give 1 to $MAX_HANDLES `handle` values; got ${found.len()}" } }
+    found
+}
+
+priv fn names(query: str) -> service.Reply needs { Source } fails { apple.Nothing, service.Refused } {
+    let names: Vec<Name> = []
+    for handle in handles(query)? { names.push(Name { handle: handle.text(), name: name_of(Source.matches(handle)?) }) }
+    service.Reply.ok(Names { version: service.API_VERSION, names })
+}
+
+/// Permission alone does not show that Contacts answers, so this looks nobody up.
+priv fn health(access: service.Access, allowed: bool) -> service.Reply needs { Source } fails { apple.Nothing } {
+    if allowed { let _ = Source.matches(.Phone { number: NOBODY })? }
+    service.Reply.health(READER, access)
+}
+
+pub fn route(request: service.Request) -> service.Reply needs { Source } {
+    if request.refusal() is .Some(refusal) { return refusal }
+    let path = request.path()
+    if !routes().contains(path) { return service.Reply.unknown_route(routes()) }
+    let access = Source.access()
+    let allowed = access is .Granted | .Limited
+    try {
+        if path == "/v1/health" { health(access, allowed)? }
+        else if !allowed { service.Reply.no_access("Contacts", access) }
+        else { names(request.query())? }
+    } catch {
+        apple.Nothing {} => service.Reply.failure(500, "internal", "Contacts gave an error instead of an answer")
+        service.Refused { detail } => service.Reply.failure(400, "badRequest", detail)
+    }
+}

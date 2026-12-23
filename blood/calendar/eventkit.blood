@@ -1,5 +1,3 @@
-/// Reads Calendar through `EventKit`. This is the one file of the reader that reaches
-/// the data, and package.blood lists every call it may make.
 namespace calendar
 
 @derive(Copy) pub struct Store {}
@@ -50,14 +48,12 @@ pub fn access_of(status: i64) -> service.Access {
 
 pub fn access() -> service.Access needs { EventKit } { access_of(EventKit.status(EventKit.store_class(), EVENTS)) }
 
-priv fn say_answer(granted: bool, error: Option<std.ffi.Ptr<u8>>) needs { service.LogFile } {
-    service.log("calendar", "access granted: $granted")
-}
+priv fn say_answer(granted: bool) needs { service.LogFile } { service.log("calendar", "access granted: $granted") }
 
-/// Asks macOS for Calendar access. The first call shows the Allow prompt; later ones
-/// answer from the stored choice. The store stays, because the request needs it.
-pub fn request_access(store: objc.Retained<Store>) needs { EventKit, service.LogFile, objc.BlockRuntime } {
-    let block = EventKit.answered({ (granted, error) -> () => say_answer(granted, error) })
+/// The first call shows the Allow prompt; later ones answer from the stored choice. The
+/// store stays, because the request needs it.
+pub fn request_access(inside: service.Inside, store: objc.Retained<Store>) needs { EventKit, service.LogFile, objc.BlockRuntime } {
+    let block = EventKit.answered({ (granted, _error) -> () => say_answer(granted) })
     EventKit.request(store, block)
     objc.once_block_release(move block)
 }
@@ -151,7 +147,6 @@ pub fn read_calendars() -> Vec<Calendar> needs { EventKit, apple.Foundation, obj
     objc.with_autorelease_pool({ => calendars_in(store)? })
 }
 
-/// Every occurrence that overlaps `from` to `to`, in seconds since 1970.
 pub fn read_events(from: f64, to: f64) -> Vec<RawEvent> needs { EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } fails { apple.Nothing } {
     let store = EventKit.new_store(EventKit.store_class())
     defer objc.release(move store)

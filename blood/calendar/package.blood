@@ -1,5 +1,3 @@
-/// The Calendar reader. `symbols` is every call to EventKit it may make: getters, the
-/// access request and the fetch by date.
 Package {
     name: "calendar"
     entry: "calendar.main"
@@ -11,7 +9,7 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
-            "EKEvent", "EKEventStore",
+            "EKEventStore",
             "authorizationStatusForEntityType:", "availability", "calendar",
             "calendarIdentifier", "calendarItemIdentifier", "calendarsForEntityType:",
             "count", "endDate", "eventIdentifier", "eventsMatchingPredicate:", "isAllDay",

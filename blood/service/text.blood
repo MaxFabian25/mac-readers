@@ -1,0 +1,23 @@
+namespace service
+
+/// `text` without the white space around it, also the kinds outside ASCII, such as a
+/// no-break space.
+pub fn trimmed(text: str) -> str {
+    let start = text.len()
+    let end: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let next = std.text.decode_char(text, at)
+        if !std.text.is_whitespace(next.c) {
+            if start == text.len() { start = at }
+            end = at + next.len
+        }
+        at = at + next.len
+    }
+    if start < end { text[start..end].clone() } else { "" }
+}
+
+pub fn unless_blank(move given: Option<str>) -> Option<str> {
+    let .Some(text) = given else { return .None }
+    if trimmed(text).is_empty() { .None } else { .Some(text) }
+}

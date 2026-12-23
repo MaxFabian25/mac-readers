@@ -1,0 +1,43 @@
+namespace service
+
+/// The most that a request may hold. Fifty addresses fit, each of its longest.
+priv const LONGEST: u64 = 65_536
+
+pub enum Arrived {
+    Part
+    Whole { request: Request }
+    Bad
+}
+
+/// A body is not read, because no route takes one.
+pub fn Arrived.from(bytes: [u8]) -> Arrived {
+    let .Some(end) = end_of_head(bytes) else { return if bytes.len() > LONGEST { .Bad } else { .Part } }
+    let head = try { std.text.from_utf8_slice(bytes[0..end])? } catch { std.Malformed { .. } => return .Bad }
+    let lines = head.split("\r\n")
+    let first = lines[0].split(" ")
+    if first.len() != 3 || first[0].is_empty() || first[1].is_empty() || !first[2].starts_with("HTTP/1.") { return .Bad }
+    let host: Option<str> = .None
+    for i in 1..lines.len() {
+        let (name, value) = halves(lines[i], ":")
+        if host is .None && name.eq_ignore_ascii_case("host") { host = .Some(value.trim()) }
+    }
+    .Whole { request: Request { method: first[0].clone(), host, url: first[1].clone() } }
+}
+
+priv fn end_of_head(bytes: [u8]) -> Option<u64> {
+    let mark: [u8; 4] = [13, 10, 13, 10]
+    for at in 0..bytes.len() { if bytes.len() - at >= 4 && bytes[at..at + 4] == mark[0..4] { return .Some(at) } }
+    .None
+}
+
+pub fn Reply.bytes(reply: Reply, method: str) -> str {
+    let name = match reply.status {
+        200 => "OK", 400 => "Bad Request", 403 => "Forbidden", 404 => "Not Found"
+        405 => "Method Not Allowed", 504 => "Gateway Timeout", _ => "Internal Server Error"
+    }
+    let text = "HTTP/1.1 ${reply.status} $name\r\nContent-Type: application/json\r\nContent-Length: ${reply.body.len()}\r\nConnection: close\r\n"
+    if reply.status == 405 { text.push("Allow: GET\r\n") }
+    text.push("\r\n")
+    if method != "HEAD" { text.push(reply.body) }
+    text
+}

@@ -1,19 +1,33 @@
-/// The events the reader serves, and how the values read off an `EKEvent` become one.
 namespace calendar
 
-@derive(Eq, Show)
+@derive(std.Json)
 pub struct Calendar {
     pub id: str
     pub name: str
-    /// The account that holds the calendar, such as `iCloud`.
     pub account: str
 }
 
-/// `EventKit`'s status values.
+@derive(std.Json)
+pub struct Event {
+    @std.Json(rename_all: "camelCase") pub id: str
+    pub calendar_id: Option<str>
+    pub calendar: str
+    pub title: str
+    /// An instant in UTC, or for an all-day event its first day.
+    pub start: str
+    /// An instant in UTC, or for an all-day event its last day.
+    pub end: str
+    pub all_day: bool
+    pub time_zone: Option<str>
+    /// `confirmed` or `tentative`.
+    pub status: str
+    pub busy: bool
+    pub location: Option<str>
+}
+
 @derive(Eq, Show, Copy)
 pub enum RawStatus { Unset, Confirmed, Tentative, Cancelled }
 
-/// The values read off one `EKEvent`.
 pub struct RawEvent {
     pub id: str
     pub calendar_id: Option<str>
@@ -27,4 +41,32 @@ pub struct RawEvent {
     pub status: RawStatus
     pub free: bool
     pub location: Option<str>
+}
+
+/// `EventKit` ends an all-day event at 23:59:59 on its last day or at the midnight after
+/// it, so the last day is the one that holds the second before the end.
+priv fn days(event: RawEvent) -> Option<(str, str)> needs { MacZone } {
+    let first = day(event.start_unix)?
+    let last = day(event.end_unix - 1.0)?
+    .Some((first.clone(), if last < first { first } else { last }))
+}
+
+priv fn day(unix: f64) -> Option<str> needs { MacZone } { service.Instant.from_unix(unix)?.day(MacZone.offset(unix)) }
+
+priv fn times(event: RawEvent) -> Option<(str, str)> {
+    .Some((service.Instant.from_unix(event.start_unix)?.iso(), service.Instant.from_unix(event.end_unix)?.iso()))
+}
+
+/// The served event, or nothing for a cancelled one or one whose dates cannot be written.
+pub fn RawEvent.served(move event: RawEvent) -> Option<Event> needs { MacZone } {
+    if event.status is .Cancelled { return .None }
+    let (start, end) = (if event.all_day { days(event) } else { times(event) })?
+    let RawEvent { id, calendar_id, calendar, title, all_day, time_zone, status, free, location, .. } = move event
+    .Some(Event {
+        id, calendar_id, calendar, title, start, end, all_day
+        time_zone: if all_day { .None } else { time_zone }
+        status: if status is .Tentative { "tentative" } else { "confirmed" }
+        busy: !free
+        location: service.unless_blank(move location)
+    })
 }

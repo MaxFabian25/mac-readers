@@ -16,15 +16,14 @@
     "setup": "effect-tsgo patch --typescript --oxlint",
     "mac-readers": "bun --no-env-file src/main.ts",
     "check": "bun --no-env-file scripts/check.ts",
-    "format": "bun fmt && cargo fmt --all"
+    "format": "bun fmt"
   },
   "dependencies": {
     "@effect/platform-bun": "4.2.1",
     "effect": "4.2.1"
   },
   "optionalDependencies": {
-    "@oven/bun-darwin-aarch64": "1.5.0",
-    "@oven/bun-darwin-x64-baseline": "1.5.0"
+    "@oven/bun-darwin-aarch64": "1.5.0"
   },
   "devDependencies": {
     "@effect/tsgo": "0.79.0",

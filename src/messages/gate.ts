@@ -1,6 +1,6 @@
-// What the gate in crates/messages hands to this program when it starts it. The
+// What the gate in blood/messages hands to this program when it starts it. The
 // gate opened the socket and put this process in the sandbox, so nothing here
-// asks macOS for anything. It names the same numbers in its engine.rs.
+// asks macOS for anything. It names the same numbers in its engine.blood.
 import { fstatSync, writeSync } from "node:fs";
 import { Effect } from "effect";
 

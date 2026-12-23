@@ -1,6 +1,5 @@
 namespace service
 
-/// Whether a reader may read its data.
 @derive(Eq, Show, Copy)
 pub enum Access {
     Granted
@@ -8,11 +7,9 @@ pub enum Access {
     Limited
     /// Refused, restricted by policy, or write-only.
     Denied
-    /// The user has not answered the Allow prompt yet.
     NotDetermined
 }
 
-/// The word for it in a reply.
 pub fn Access.word(a: Access) -> str {
     match a { .Granted => "granted", .Limited => "limited", .Denied => "denied", .NotDetermined => "notDetermined" }
 }

@@ -1,0 +1,61 @@
+/// The Reminders reader's routes: `GET /v1/health` and `/v1/reminders[?from=ISO][&to=ISO]`.
+namespace reminders
+
+pub const READER: str = "reminders"
+
+pub fn routes() -> Vec<str> { ["/v1/health", "/v1/reminders"] }
+
+/// How long a fetch may take, in nanoseconds.
+pub const PATIENCE: i64 = 10_000_000_000
+
+priv const DAY: i64 = 86_400
+
+pub enum Fetched { Done { reminders: Vec<RawReminder> }, Failed, TimedOut }
+
+pub service Source {
+    fn access() -> service.Access;
+    /// The open reminders due from `from` to `to`, in seconds since 1970.
+    fn fetch(from: Option<f64>, to: Option<f64>) -> Fetched;
+}
+
+@derive(std.Json)
+priv struct ReminderList { version: u32, from: Option<str>, to: Option<str>, reminders: Vec<Reminder> }
+
+/// The bounds to ask `EventKit` for: a day wider on each side, because `EventKit` places
+/// a due date without a time in a time zone of its own choosing. [[served]] then cuts
+/// the list back.
+pub fn fetch_bounds(window: service.Window) -> (Option<f64>, Option<f64>) { (moved(window.from, -DAY), moved(window.to, DAY)) }
+
+priv fn moved(at: Option<service.Instant>, seconds: i64) -> Option<f64> { .Some(at?.moved(seconds)?.unix()) }
+
+priv fn iso(at: Option<service.Instant>) -> Option<str> { .Some(at?.iso()) }
+
+priv fn reminders(window: service.Window) -> service.Reply needs { Source } {
+    let (from, to) = fetch_bounds(window)
+    match Source.fetch(from, to) {
+        .Done { reminders } => service.Reply.ok(ReminderList { version: service.API_VERSION, from: iso(window.from), to: iso(window.to), reminders: served(move reminders, window) })
+        .Failed => service.Reply.nothing_read()
+        .TimedOut => service.Reply.failure(504, "timedOut", "Reminders did not answer in time; nothing was read")
+    }
+}
+
+/// Permission alone does not show that Reminders answers, so this reads them too.
+priv fn health(access: service.Access) -> service.Reply needs { Source } {
+    if access is .Granted {
+        let reply = reminders(service.Window { from: .None, to: .None })
+        if reply.status != 200 { return reply }
+    }
+    service.Reply.health(READER, access)
+}
+
+pub fn route(request: service.Request) -> service.Reply needs { Source } {
+    if request.refusal() is .Some(refusal) { return refusal }
+    let path = request.path()
+    if !routes().contains(path) { return service.Reply.unknown_route(routes()) }
+    let access = Source.access()
+    if path == "/v1/health" { return health(access) }
+    if !(access is .Granted) { return service.Reply.no_access("Reminders", access) }
+    try { reminders(service.Window.parse(request.query())?) } catch {
+        service.Refused { detail } => service.Reply.failure(400, "badRequest", detail)
+    }
+}

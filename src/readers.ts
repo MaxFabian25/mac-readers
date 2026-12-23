@@ -1,5 +1,5 @@
-// The four readers and where their files are. crates/service/src/lib.rs and
-// crates/messages/src/main.rs name the same folder and sockets.
+// The four readers and where their files are. blood/service/start.blood and
+// blood/messages/main.blood name the same folder and sockets.
 import { homedir } from "node:os";
 import { Context, Schema } from "effect";
 

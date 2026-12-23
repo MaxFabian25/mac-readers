@@ -1,6 +1,14 @@
-/// What the readers share. `symbols` is every call to macOS it may make.
 Package {
     name: "service"
     caps: []
-    ffi: Ffi { symbols: ["getenv", "realpath", "sandbox_free_error", "sandbox_init", "strlcpy", "write"] }
+    ffi: Ffi {
+        symbols: [
+            "getenv", "realpath", "strerror", "strlcpy", "memcpy", "__error",
+            "sandbox_free_error", "sandbox_init",
+            "acl_free", "acl_get_link_np", "chmod", "geteuid", "lstat", "mkdir", "unlink",
+            "accept", "bind", "close", "connect", "fcntl", "listen", "poll", "read",
+            "setsockopt", "socket", "write",
+            "clock_gettime_nsec_np",
+        ]
+    }
 }

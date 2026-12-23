@@ -1,6 +1,5 @@
 namespace contacts
 
-/// A phone number or an email address to look up.
 @derive(Eq, Show)
 pub enum Handle {
     /// `+` and 3 to 15 digits.
@@ -9,6 +8,52 @@ pub enum Handle {
     Email { address: str }
 }
 
-/// The three name fields of one matching contact.
+priv fn made_of(text: str, others: str) -> bool {
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        if !std.text.is_ascii_alnum(byte) && !others.contains(std.text.from_scalar(byte.to_u32())) { return false }
+    }
+    !text.is_empty()
+}
+
+priv fn is_phone(text: str) -> bool {
+    for i in 1..text.len() { if !std.text.is_ascii_digit(text.byte(i)) { return false } }
+    text.starts_with("+") && text.len() >= 4 && text.len() <= 16
+}
+
+priv fn is_email(text: str) -> bool {
+    let (local, domain) = service.halves(text, "@")
+    made_of(local, "._%+-") && made_of(domain, ".-") && domain.contains(".") && !domain.starts_with(".") && !domain.ends_with(".") && text.len() <= 254
+}
+
+pub fn Handle.parse(text: str) -> Option<Handle> {
+    if text.starts_with("+") { if is_phone(text) { .Some(.Phone { number: text.clone() }) } else { .None } }
+    else if is_email(text) { .Some(.Email { address: text.clone() }) }
+    else { .None }
+}
+
+pub fn Handle.text(handle: Handle) -> str { match handle { .Phone { number } => number.clone(), .Email { address } => address.clone() } }
+
 @derive(Eq, Show)
 pub struct RawName { pub given: str, pub family: str, pub organization: str }
+
+priv fn written(raw: RawName) -> str {
+    let given = service.trimmed(raw.given)
+    let family = service.trimmed(raw.family)
+    if given.is_empty() && family.is_empty() { service.trimmed(raw.organization) }
+    else if given.is_empty() { family }
+    else if family.is_empty() { given }
+    else { "$given $family" }
+}
+
+/// The name to serve for a handle's matches: the one that all of them with a name have,
+/// because many people have a contact twice. No match, or different names, gives none.
+pub fn name_of(matches: Vec<RawName>) -> Option<str> {
+    let found: Option<str> = .None
+    for raw in matches {
+        let name = written(raw)
+        if name.is_empty() { continue }
+        if found is .Some(first) { if first != name { return .None } } else { found = .Some(name) }
+    }
+    found
+}

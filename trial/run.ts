@@ -6,12 +6,9 @@ import { Effect } from "effect";
 if (process.env.GITHUB_ACTIONS !== "true") throw new Error("only on GitHub's Mac");
 const HOME = process.env.HOME ?? "";
 const AT = `${HOME}/trial`;
-const BLOOD = `${AT}/compiler/blood`;
 const TCC = `${HOME}/Library/Application Support/com.apple.TCC/TCC.db`;
 const NAMES = ["calendar", "reminders", "contacts"] as const;
 const SERVICE = { calendar: "kTCCServiceCalendar", reminders: "kTCCServiceReminders", contacts: "kTCCServiceAddressBook" };
-const URL = "https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-macos-arm64.tar.gz";
-const SHA = "7cbb55dae59d7224e2d1fb1c6a204a4d360105c258f7a8a0e463637ced922128";
 
 const title = (text: string) => console.log(`\n=== ${text}`);
 const sql = (text: string) => $`sqlite3 ${TCC} ${text}`.nothrow().text();
@@ -55,20 +52,31 @@ const once = async (label: string, file: string) => {
   return text;
 };
 
-const build = async (name: string, to: string, cache: string) => {
-  await $`${BLOOD} build ${name}.main -o ${to}/mac-readers-${name}`.cwd("blood").env({ ...process.env, BLOOD_CACHE_DIR: cache });
-  await sign(`${to}/mac-readers-${name}`, name);
+/** The replies of the reader `name` to every question, and what it logged at its start. */
+const replies = async (label: string, name: (typeof NAMES)[number], file: string) => {
+  const log = await start(label, file, /(access|permission) granted|will not start/);
+  const said: Array<string> = [];
+  for (const path of ["/v1/health", ...ASK[name], "/v1/none", "/v1/health"]) {
+    said.push(await $`curl -sS --max-time 20 -w ${SHOWN} --unix-socket ${HOME}/.mac-readers/run/${name}.sock ${`http://localhost${path}`} 2>&1`.nothrow().text());
+  }
+  await stop(label);
+  console.log(`${log}\n${said.join("\n")}`);
+  return { log, said: said.join("\n") };
 };
+const ASK = {
+  calendar: ["/v1/calendars", "/v1/events?from=2030-01-01T00:00:00Z&to=2030-02-01T00:00:00Z", "/v1/events?from=2030-01-01T00:00:00%2B01:00&to=2030-01-11T00:00:00%2B01:00"],
+  reminders: ["/v1/reminders", "/v1/reminders?from=2030-01-01T00:00:00Z&to=2030-02-01T00:00:00Z", "/v1/reminders?to=2030-01-10T00:00:00Z"],
+  contacts: ["/v1/names?handle=%2B12025550123&handle=ada@example.com&handle=%2B12025550199", "/v1/names?handle=+12025550123"],
+};
+const build = () => $`bun --no-env-file src/main.ts build calendar reminders contacts`;
+const BUILT = "target/mac-readers";
+const SHOWN = "\n%{http_code} %{content_type}";
 
 const checks: Array<[string, boolean]> = [];
 const check = (name: string, passed: boolean) => { checks.push([name, passed]); console.log(`${passed ? "PASS" : "FAIL"} ${name}`); };
 
 const trial = async () => {
-  await $`mkdir -p ${AT}/compiler ${AT}/first ${AT}/second ${AT}/changed ${AT}/installed`;
-  await $`curl -fsSL -o ${AT}/blood.tar.gz ${URL}`;
-  if (new Bun.CryptoHasher("sha256").update(await Bun.file(`${AT}/blood.tar.gz`).arrayBuffer()).digest("hex") !== SHA) throw new Error("another compiler");
-  await $`tar -xzf ${AT}/blood.tar.gz -C ${AT}/compiler`;
-  if (!(await Bun.file(BLOOD).exists())) await $`sh -c ${`mv ${AT}/compiler/*/* ${AT}/compiler/`}`;
+  await $`mkdir -p ${AT}/installed`;
 
   title("machine");
   await $`sw_vers; csrutil status; clang --version`.nothrow();
@@ -84,54 +92,49 @@ const trial = async () => {
 
   title("Rust readers");
   await $`cargo build --release --locked -p mac-readers-calendar -p mac-readers-reminders -p mac-readers-contacts`.quiet();
-  const ask = { calendar: ["/v1/calendars", "/v1/events?from=2030-01-01T00:00:00Z&to=2030-02-01T00:00:00Z"], reminders: ["/v1/reminders"], contacts: ["/v1/names?handle=%2B12025550123&handle=ada@example.com&handle=%2B12025550199"] };
+  const rust: Record<string, string> = {};
   for (const name of NAMES) {
     const file = `${AT}/installed/rust-${name}`;
     await $`cp target/release/mac-readers-${name} ${file}`;
     await sign(file, name);
     await grant(file, [SERVICE[name]]);
-    console.log(await start(`rust-${name}`, file, /access granted|will not start/));
-    for (const path of ["/v1/health", ...ask[name]]) {
-      console.log(await $`curl -sS --max-time 20 --unix-socket ${HOME}/.mac-readers/run/${name}.sock ${`http://localhost${path}`} 2>&1`.nothrow().text());
-    }
-    await stop(`rust-${name}`);
+    rust[name] = (await replies(`rust-${name}`, name, file)).said;
+    check(`${name} in Rust reads`, rust[name].includes('"access":"granted"'));
   }
 
-  title("Blood readers, first build");
-  for (const cache of ["cache-first", "cache-second"]) {
-    await $`${BLOOD} pkg fetch`.cwd("blood").env({ ...process.env, BLOOD_CACHE_DIR: `${AT}/${cache}` });
-  }
+  title("Blood readers");
+  await build();
   for (const name of NAMES) {
-    await build(name, `${AT}/first`, `${AT}/cache-first`);
     const file = `${AT}/installed/mac-readers-${name}`;
-    await $`cp ${AT}/first/mac-readers-${name} ${file}`;
+    await $`cp ${BUILT}/mac-readers-${name} ${file}`;
     await grant(file, [SERVICE[name]]);
-    const read = await once(name, file);
-    check(`${name} read`, read.includes("access granted\n") && read.includes(": done"));
+    const { log, said } = await replies(name, name, file);
+    check(`${name} gives the same replies as in Rust`, said === rust[name] && log.includes("access granted: true"));
   }
 
   title("Blood readers, second build in the same place, permission untouched");
-  for (const name of NAMES) {
-    await build(name, `${AT}/second`, `${AT}/cache-second`);
+  const hashes = await Promise.all(NAMES.map((name) => hashOf(`${BUILT}/mac-readers-${name}`)));
+  await $`rm -r target/mac-readers target/blood`;
+  await build();
+  for (const [at, name] of NAMES.entries()) {
     const file = `${AT}/installed/mac-readers-${name}`;
-    check(`${name} same hash`, (await hashOf(`${AT}/second/mac-readers-${name}`)) === (await hashOf(file)));
+    check(`${name} same hash`, (await hashOf(`${BUILT}/mac-readers-${name}`)) === hashes[at]);
     await $`rm ${file}`;
-    await $`cp ${AT}/second/mac-readers-${name} ${file}`;
+    await $`cp ${BUILT}/mac-readers-${name} ${file}`;
     await $`killall tccd`.nothrow().quiet();
-    const read = await once(name, file);
-    check(`${name} keeps its permission`, read.includes("access granted\n") && read.includes(": done"));
+    check(`${name} keeps its permission`, (await replies(name, name, file)).said === rust[name]);
   }
 
   title("Blood readers, changed build in the same place: must lose it");
-  await $`sed -i "" ${"s/access ${access/permission ${access/"} blood/calendar/trial.blood blood/reminders/trial.blood blood/contacts/trial.blood`;
+  await $`sed -i "" ${"s/access granted: /permission granted: /"} blood/calendar/eventkit.blood blood/reminders/eventkit.blood blood/contacts/contacts_kit.blood`;
+  await build();
   for (const name of NAMES) {
-    await build(name, `${AT}/changed`, `${AT}/cache-second`);
     const file = `${AT}/installed/mac-readers-${name}`;
     await $`rm ${file}`;
-    await $`cp ${AT}/changed/mac-readers-${name} ${file}`;
+    await $`cp ${BUILT}/mac-readers-${name} ${file}`;
     await $`killall tccd`.nothrow().quiet();
-    const read = await once(name, file);
-    check(`${name} loses it when changed`, read.includes("permission ") && !read.includes("permission granted\n"));
+    const { said } = await replies(name, name, file);
+    check(`${name} loses it when changed`, said.includes('"accessNotGranted"') && !said.includes('"access":"granted"'));
   }
 
   title("permissions afterwards");

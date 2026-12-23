@@ -1,5 +1,3 @@
-/// Reads Reminders through `EventKit`. This is the one file of the reader that reaches
-/// the data, and package.blood lists every call it may make.
 namespace reminders
 
 @derive(Copy) pub struct Store {}
@@ -9,7 +7,6 @@ namespace reminders
 @derive(Copy) pub struct Predicate {}
 @derive(Copy) pub struct Components {}
 @derive(Copy) pub struct DayCalendar {}
-/// A fetch that runs, as `cancelFetchRequest` takes it.
 @derive(Copy) pub struct Fetch {}
 
 pub extern service EventKit {
@@ -64,16 +61,16 @@ pub fn access() -> service.Access needs { EventKit } { access_of(EventKit.status
 
 priv fn say_answer(granted: bool) needs { service.LogFile } { service.log("reminders", "access granted: $granted") }
 
-/// Asks macOS for Reminders access. The first call shows the Allow prompt; later ones
-/// answer from the stored choice. The store stays, because the request needs it.
-pub fn request_access(store: objc.Retained<Store>) needs { EventKit, service.LogFile, objc.BlockRuntime } {
-    let block = EventKit.answered({ (granted, error) -> () => say_answer(granted) })
+/// The first call shows the Allow prompt; later ones answer from the stored choice. The
+/// store stays, because the request needs it.
+pub fn request_access(inside: service.Inside, store: objc.Retained<Store>) needs { EventKit, service.LogFile, objc.BlockRuntime } {
+    let block = EventKit.answered({ (granted, _error) -> () => say_answer(granted) })
     EventKit.request(store, block)
     objc.once_block_release(move block)
 }
 
-/// When `parts` say a reminder is due. A due time is read in the reminder's own zone, or
-/// in `mac_zone` when it has none. A due date without a time means that day on this Mac.
+/// A due time is read in the reminder's own zone, or in `mac_zone` when it has none. A due
+/// date without a time means that day on this Mac.
 pub fn due_of(parts: objc.Id<Components>, mac_zone: objc.Id<apple.NsTimeZone>) -> Option<RawDue> needs { EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } {
     let all_day = EventKit.hour(parts) == UNSET
     let own = EventKit.own_zone(parts)
@@ -92,7 +89,7 @@ pub fn due_of(parts: objc.Id<Components>, mac_zone: objc.Id<apple.NsTimeZone>) -
     EventKit.set_zone(calendar, mac_zone)
     let .Some(date) = EventKit.date(calendar, copy) else { return .None }
     defer objc.end_autoreleased(move date)
-    let day: Option<Day> = if all_day { .Some(Day { year: EventKit.year(parts), month: EventKit.month(parts), day: EventKit.day(parts) }) } else { .None }
+    let day: Option<str> = if all_day { .Some(written_day(EventKit.year(parts), EventKit.month(parts), EventKit.day(parts))?) } else { .None }
     .Some(RawDue { unix: apple.Foundation.unix(date), day })
 }
 
@@ -122,9 +119,9 @@ priv fn read_reminder(reminder: objc.Id<ReminderRef>, mac_zone: objc.Id<apple.Ns
     }
 }
 
-/// Copies the reminders that `EventKit` handed to the block. When it handed over
-/// nothing, that is a failure and not an empty list.
-priv fn read_all(answer: apple.Answer) -> Vec<RawReminder> needs { EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } fails { apple.Nothing } {
+/// `EventKit` hands over nothing when a fetch fails, and an empty list when there are no
+/// reminders.
+pub fn read_all(answer: apple.Answer) -> Vec<RawReminder> needs { EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } fails { apple.Nothing } {
     let kept = answer.list()
     if EventKit.answers(kept) == 0 { fail apple.Nothing {} }
     let found = EventKit.answer_at(kept, 0)
@@ -142,8 +139,8 @@ priv fn read_all(answer: apple.Answer) -> Vec<RawReminder> needs { EventKit, app
 
 /// Runs on a thread of `EventKit`'s, perhaps long after the reader stopped waiting. It
 /// touches nothing but the answer and the store that the block kept for its fetch.
-priv fn deliver(found: Option<objc.Id<Reminders>>, answer: apple.Answer, store: apple.Found) needs { EventKit, apple.Waiting } {
-    match found {
+priv fn deliver(given: Option<objc.Id<Reminders>>, answer: apple.Answer, store: apple.Found) needs { EventKit, apple.Waiting } {
+    match given {
         .Some(found) => EventKit.keep(answer.list(), found)
         .None => ()
     }
@@ -151,11 +148,6 @@ priv fn deliver(found: Option<objc.Id<Reminders>>, answer: apple.Answer, store: 
     EventKit.release_store(store)
 }
 
-/// How a fetch ended.
-pub enum Fetched { Done { reminders: Vec<RawReminder> }, Failed, TimedOut }
-
-/// Fetches the open reminders due from `from` to `to`, in seconds since 1970, and waits
-/// at most `nanoseconds`. A fetch that takes longer is cancelled.
 pub fn read_reminders(from: Option<f64>, to: Option<f64>, nanoseconds: i64) -> Fetched needs { EventKit, apple.Foundation, apple.Waiting, objc.AutoreleasePool, objc.ObjcArc, objc.BlockRuntime } {
     let store = EventKit.new_store(EventKit.store_class())
     defer objc.release(move store)
@@ -190,9 +182,9 @@ priv fn fetch_in(store: objc.Retained<Store>, from: Option<f64>, to: Option<f64>
 }
 
 priv fn date_or_none(unix: Option<f64>) -> Option<objc.Id<apple.NsDate>> needs { apple.Foundation } {
-    match unix { .None => .None, .Some(unix) => .Some(apple.date_at(unix)) }
+    match unix { .None => .None, .Some(seconds) => .Some(apple.date_at(seconds)) }
 }
 
-priv fn end_date(move date: Option<objc.Id<apple.NsDate>>) needs { objc.AutoreleasePool } {
-    match date { .None => (), .Some(date) => objc.end_autoreleased(move date) }
+priv fn end_date(move given: Option<objc.Id<apple.NsDate>>) needs { objc.AutoreleasePool } {
+    match given { .None => (), .Some(date) => objc.end_autoreleased(move date) }
 }

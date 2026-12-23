@@ -1,5 +1,3 @@
-/// What the readers of Apple's frameworks share: texts, dates and time zones, and a
-/// wait for an answer that comes on another thread. `symbols` is every call it may make.
 Package {
     name: "apple"
     caps: []
@@ -10,7 +8,7 @@ Package {
             "dataUsingEncoding:allowLossyConversion:", "dateWithTimeIntervalSince1970:",
             "getBytes:length:", "length", "name", "new", "resetSystemTimeZone",
             "secondsFromGMTForDate:", "stringWithUTF8String:", "systemTimeZone",
-            "timeIntervalSince1970", "timeZoneWithName:",
+            "timeIntervalSince1970",
             "dispatch_release", "dispatch_retain", "dispatch_semaphore_create",
             "dispatch_semaphore_signal", "dispatch_semaphore_wait", "dispatch_time",
             "objc_release", "objc_retain",
