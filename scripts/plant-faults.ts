@@ -673,29 +673,27 @@ const sign`,
     "    let _ = try { service.Clients.send(2, id, id.len())? } catch { std.os.Errno { .. } => 0 }\n    let status = EventKit.event_status(event)\n",
     bun("blood-source", "only the listed calls write"),
   ),
-  plant(
-    "a second socket after a line with one quote",
-    "blood/calendar/main.blood",
-    "    let inside = service.start(READER)?\n",
-    '    let width = READER.len() // Fits a 13" screen.\n    let _ = service.listen("/made-up", "/made-up/socket", 0)?\n    let _ = width\n    let inside = service.start(READER)?\n',
-    bun(
-      "blood-source",
-      "only the listed files name calls, listen or enter the sandbox",
+  ...[
+    [
+      "a title in the log, with a space before the bracket",
+      '    service.log ("calendar", id)\n',
+    ],
+    [
+      "a title in the log, by a call on two lines",
+      "    let _ = try { service.Clients\n        .send(2, id, id.len())? } catch { std.os.Errno { .. } => 0 }\n",
+    ],
+    [
+      "a proof of the sandbox that nobody gave, on two lines",
+      "    let inside = service.Inside {\n        listener: 3 }\n",
+    ],
+  ].map(([label = "", line = ""]) =>
+    plant(
+      label,
+      "blood/calendar/eventkit.blood",
+      "    let status = EventKit.event_status(event)\n",
+      `${line}    let status = EventKit.event_status(event)\n`,
+      bun("blood-source", "no line writes a listed call in another way"),
     ),
-  ),
-  plant(
-    "a title in the log, by another call on two lines",
-    "blood/calendar/eventkit.blood",
-    "    let status = EventKit.event_status(event)\n",
-    "    let _ = try { service.Clients\n        .send (2, id, id.len())? } catch { std.os.Errno { .. } => 0 }\n    let status = EventKit.event_status(event)\n",
-    bun("blood-source", "only the listed calls write"),
-  ),
-  plant(
-    "a title in the log, with a space before the bracket",
-    "blood/calendar/eventkit.blood",
-    "    let status = EventKit.event_status(event)\n",
-    '    service.log ("calendar", id)\n    let status = EventKit.event_status(event)\n',
-    bun("blood-source", LOGS),
   ),
   plant(
     "a title in the log, where C has a comment",

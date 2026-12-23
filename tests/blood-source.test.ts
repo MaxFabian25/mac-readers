@@ -34,26 +34,13 @@ const files = new Map(
         ),
     ]),
 );
-/** Every call in one piece, because Blood allows spaces and new lines around a
- * dot and before a bracket. */
-const joined = (source: string) =>
-  source
-    .replace(/\s*\.\s*/g, ".")
-    .replace(/\s+\(/g, "(")
-    .replace(/=\s+"/g, '= "');
-const calls = new Map(
-  [...files].map(([path, source]) => [path, joined(source)]),
-);
-/** The same without what stands between quotes. That goes first, because a line
- * with one quote, joined to the next, would hide what follows there. */
+/** The same without what stands between quotes. */
 const code = new Map(
   [...files].map(([path, source]) => [
     path,
-    joined(
-      source
-        .replace(/"""[\s\S]*?"""/g, '""')
-        .replace(/"(?:[^"\\\n]|\\.)*"/g, '""'),
-    ),
+    source
+      .replace(/"""[\s\S]*?"""/g, '""')
+      .replace(/"(?:[^"\\\n]|\\.)*"/g, '""'),
   ]),
 );
 
@@ -231,10 +218,27 @@ test("each part makes only the listed calls to macOS and Apple", () => {
 test("no file leaves the checks of the compiler", () => {
   expect(
     where(
-      /\bstd\.(?:Unsafe|sys|perf|hot)\b|\bLibc\b|@(?:intrinsic|export|c_fn|c_symbol|overflow|interior_mut)\b|from_raw|unchecked|"@indirect"/,
+      /\bstd\.(?:Unsafe|sys|perf|hot)\b|\bLibc\b|@(?:intrinsic|export|c_fn|c_symbol|overflow|interior_mut)\b|from_raw|unchecked/,
     ),
   ).toEqual([]);
+  expect(
+    [...files.values()].filter((source) => source.includes('"@indirect"')),
+  ).toEqual([]);
   expect(where(/\basm\b|dlopen|dlsym/)).toEqual([]);
+});
+
+// The lists below find a call only as this code writes it, and Blood also takes
+// `log (`, a dot on the next line, `="write"` and a comment behind any part.
+test("no line writes a listed call in another way", () => {
+  expect(
+    where(/\b(?:log|listen|enter|open|read|socket|send|write)\s+\(/),
+  ).toEqual([]);
+  expect(
+    where(/(?:\s\.|\.\s)\s*(?:log|listen|open|read|socket|send|write)\b/),
+  ).toEqual([]);
+  expect(where(/=(?! ")\s*"/)).toEqual([]);
+  expect(where(/\/\//)).toEqual([]);
+  expect(where(/\bInside(?! \{ )\s*\{/)).toEqual([]);
 });
 
 // Only the files of Apple's frameworks reach the data, `start` is the one way to
@@ -282,14 +286,14 @@ test("only the listed files name calls, listen or enter the sandbox", () => {
 // The gate could open any of the user's files, so it opens nothing by a name that
 // it was given, and no reader opens a network port.
 test("the calls that could open more name what they open", () => {
-  const found = [...calls].flatMap(([path, source]) =>
+  const calls = [...files].flatMap(([path, source]) =>
     [
       ...source.matchAll(
         /(?:= "(?:open|read|socket)"|\b(?:Launch|Clients|Sockets)\.(?:open|read|socket)\(.*?\))/gs,
       ),
     ].map(([call]) => `${path} ${call}`),
   );
-  expect(found.sort()).toEqual(
+  expect(calls.sort()).toEqual(
     [
       'messages/engine.blood = "open"',
       'messages/engine.blood = "read"',
@@ -305,12 +309,12 @@ test("the calls that could open more name what they open", () => {
 
 // What was read leaves a reader in a reply and in no other way.
 test("only the listed calls write", () => {
-  const found = [...calls].flatMap(([path, source]) =>
+  const calls = [...files].flatMap(([path, source]) =>
     [...source.matchAll(/= "write"|\b\w+\.(?:send|write)\b(?:\(.*?\))?/gm)].map(
       ([call]) => `${path} ${call}`,
     ),
   );
-  expect(found.sort()).toEqual(
+  expect(calls.sort()).toEqual(
     [
       'messages/engine.blood = "write"',
       "messages/engine.blood Launch.write(failure, [error.to_u8()",
@@ -326,7 +330,7 @@ test("only the listed calls write", () => {
 // A line may hold the reader's name, a path of its own, a status and an error of
 // its own, and nothing that was read or asked.
 test("the log lines are the listed ones", () => {
-  const lines = [...calls].flatMap(([path, source]) =>
+  const lines = [...files].flatMap(([path, source]) =>
     [
       ...source.matchAll(/(?<!fn )\blog\(((?:"(?:[^"\\\n]|\\.)*"|[^"()])*)/g),
     ].map(([, line = ""]) => `${path} ${line}`),
