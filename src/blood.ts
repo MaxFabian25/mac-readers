@@ -47,7 +47,6 @@ const run = Effect.fnUntraced(function* (
           // Apple's compiler, also when Homebrew has another one.
           PATH: "/usr/bin:/bin",
           HOME: `${FOLDER}/home`,
-          BLOOD_CACHE_DIR: `${FOLDER}/packages`,
           MACOSX_DEPLOYMENT_TARGET: "15.0",
           ...more,
         },
@@ -75,14 +74,16 @@ const download = Effect.fnUntraced(function* (
   args: ReadonlyArray<string>,
   cwd: string,
 ) {
-  const proxy: Record<string, string> = {};
+  // Apple's git would store the proxy's password in the keychain. There is none
+  // in this HOME, so macOS would ask for one and git would wait.
+  const more: Record<string, string> = { GIT_CONFIG_NOSYSTEM: "1" };
   for (const name of PROXY) {
     const value = yield* Config.option(Config.String(name)).pipe(
       Effect.mapError(() => failed(`cannot read ${name}`)),
     );
-    if (Option.isSome(value)) proxy[name] = value.value;
+    if (Option.isSome(value)) more[name] = value.value;
   }
-  yield* run(program, args, cwd, proxy);
+  yield* run(program, args, cwd, more);
 });
 
 /** The compiler's path, after a download when it is not there yet. */

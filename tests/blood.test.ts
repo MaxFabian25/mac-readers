@@ -59,9 +59,11 @@ test("the downloads use the user's proxy and the build gets no setting", async (
   expect(failure).toBe("");
   const [fetched = "", built = ""] = ran;
   expect(fetched).toContain("https_proxy=http://made-up:1 ");
+  expect(fetched).toContain("GIT_CONFIG_NOSYSTEM=1 ");
   expect(fetched).toEndWith("pkg fetch");
   expect(built).toContain(" build calendar.main ");
   expect(built).not.toContain("made-up:1");
+  expect(built).not.toContain("GIT_CONFIG");
   expect(ran.join()).not.toContain("BLOOD_THREADS");
 });
 
