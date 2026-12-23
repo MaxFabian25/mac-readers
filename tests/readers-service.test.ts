@@ -45,12 +45,13 @@ describe("the socket", () => {
   });
 
   test("stays closed when the home folder's path is too long for one", async () => {
-    temporary.home = `${temporary.home}/${"x".repeat(90)}`;
+    const { home } = temporary;
+    temporary.home = `${home}/${"x".repeat(90)}`;
     fs.mkdirSync(temporary.home);
     await using reader = rehearse("odd");
     expect(await reader.starts()).toBe(false);
     expect(reader.log()).toContain("longer than the 103 bytes");
-    fs.rmSync(temporary.home, { recursive: true });
+    temporary.home = home;
   });
 });
 
