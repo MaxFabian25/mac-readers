@@ -60,12 +60,12 @@ const replies = async (label: string, name: (typeof NAMES)[number], file: string
     said.push(await $`curl -sS --max-time 20 -w ${SHOWN} --unix-socket ${HOME}/.mac-readers/run/${name}.sock ${`http://localhost${path}`} 2>&1`.nothrow().text());
   }
   await stop(label);
-  console.log(`${log}\n${said.join("\n")}`);
+  console.log(`${log}\nbytes of each reply: ${said.map((one) => Buffer.byteLength(one)).join(" ")}\n${said.map((one) => one.slice(0, 1500) + "\n" + one.slice(-60)).join("\n")}`);
   return { log, said: said.join("\n") };
 };
 const ASK = {
-  calendar: ["/v1/calendars", "/v1/events?from=2030-01-01T00:00:00Z&to=2030-02-01T00:00:00Z", "/v1/events?from=2030-01-01T00:00:00%2B01:00&to=2030-01-11T00:00:00%2B01:00"],
-  reminders: ["/v1/reminders", "/v1/reminders?from=2030-01-01T00:00:00Z&to=2030-02-01T00:00:00Z", "/v1/reminders?to=2030-01-10T00:00:00Z"],
+  calendar: ["/v1/calendars", "/v1/events?from=2030-03-01T00:00:00Z&to=2030-03-20T00:00:00Z", "/v1/events?from=2030-01-01T00:00:00Z&to=2030-02-01T00:00:00Z", "/v1/events?from=2030-01-01T00:00:00%2B01:00&to=2030-01-11T00:00:00%2B01:00"],
+  reminders: ["/v1/reminders", "/v1/reminders?from=2030-03-01T00:00:00Z&to=2030-04-01T00:00:00Z", "/v1/reminders?from=2030-01-01T00:00:00Z&to=2030-02-01T00:00:00Z", "/v1/reminders?to=2030-01-10T00:00:00Z"],
   contacts: ["/v1/names?handle=%2B12025550123&handle=ada@example.com&handle=%2B12025550199", "/v1/names?handle=+12025550123"],
 };
 const build = () => $`bun --no-env-file src/main.ts build calendar reminders contacts`;

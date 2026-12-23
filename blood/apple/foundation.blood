@@ -23,16 +23,20 @@ pub extern service Foundation {
     @objc("name") fn zone_name(zone: objc.Id<NsTimeZone>) -> Option<objc.Id<objc.NsString>>
 }
 
-priv const UTF8: u64 = 4
+/// `NSUTF16LittleEndianStringEncoding`. An `NSString` can hold half of a pair, such as half
+/// an emoji, and for that Foundation gives no UTF-8 at all.
+priv const UTF16: u64 = 0x9400_0100
 
-/// The whole of `text`, also after a zero character.
+/// The whole of `text`, also after a zero character. Half of a pair becomes U+FFFD.
 pub fn copied(text: objc.Id<objc.NsString>) -> str needs { Foundation, objc.AutoreleasePool } fails { Nothing } {
-    let .Some(data) = Foundation.encoded(text, UTF8, true) else { fail Nothing {} }
+    let .Some(data) = Foundation.encoded(text, UTF16, true) else { fail Nothing {} }
     defer objc.end_autoreleased(move data)
     let len = Foundation.length(data)
     let bytes: Vec<u8> = Vec.filled(len, 0)
     if len > 0 { Foundation.copy_bytes(data, mut bytes.view_of_mut(), len) }
-    try { std.text.from_utf8(bytes)? } catch { std.Malformed { .. } => fail Nothing {} }
+    let units: Vec<u16> = []
+    for at in 0..len / 2 { units.push(bytes[2 * at].to_u16() | (bytes[2 * at + 1].to_u16() << 8)) }
+    std.utf16.utf16_to_utf8_lossy(units)
 }
 
 pub fn text_of(move got: Option<objc.Id<objc.NsString>>) -> str needs { Foundation, objc.AutoreleasePool } fails { Nothing } {

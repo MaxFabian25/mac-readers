@@ -41,6 +41,15 @@ do {
     weekly.endDate = date("2030-01-08T08:30:00Z")
     weekly.addRecurrenceRule(EKRecurrenceRule(recurrenceWith: .weekly, interval: 1, end: EKRecurrenceEnd(occurrenceCount: 3)))
     try store.save(weekly, span: .futureEvents, commit: true)
+    for number in 0..<300 {
+        let one = EKEvent(eventStore: store)
+        one.calendar = calendar
+        one.title = "Æblegrød på øen \(number) " + String(repeating: "あ", count: number % 7)
+        one.location = "Rødkålsgården i Århus"
+        one.startDate = date("2030-03-01T08:00:00Z").addingTimeInterval(Double(number) * 3600)
+        one.endDate = one.startDate.addingTimeInterval(1800)
+        try store.save(one, span: .thisEvent, commit: number == 299)
+    }
     say("events saved")
 } catch { say("events failed \(error)") }
 do {
@@ -58,6 +67,9 @@ do {
     try add("Hele dagen", DateComponents(year: 2030, month: 1, day: 11))
     try add("Uden dato", nil)
     try add("Færdig", nil) { $0.isCompleted = true }
+    for number in 0..<300 {
+        try add("Køb æbler, øl og ål \(number)", DateComponents(year: 2030, month: 3, day: 1 + number % 28, hour: 9, minute: 0)) { $0.notes = String(repeating: "あ", count: number % 11) + "è" }
+    }
     say("reminders saved")
 } catch { say("reminders failed \(error)") }
 do {

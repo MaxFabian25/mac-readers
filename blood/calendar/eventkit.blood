@@ -142,13 +142,17 @@ priv fn events_in(store: objc.Retained<Store>, from: f64, to: f64) -> Vec<RawEve
 // never answers, and no cache outlives one request.
 
 pub fn read_calendars() -> Vec<Calendar> needs { EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } fails { apple.Nothing } {
-    let store = EventKit.new_store(EventKit.store_class())
-    defer objc.release(move store)
-    objc.with_autorelease_pool({ => calendars_in(store)? })
+    objc.with_autorelease_pool({ =>
+        let store = EventKit.new_store(EventKit.store_class())
+        defer objc.release(move store)
+        calendars_in(store)?
+    })
 }
 
 pub fn read_events(from: f64, to: f64) -> Vec<RawEvent> needs { EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } fails { apple.Nothing } {
-    let store = EventKit.new_store(EventKit.store_class())
-    defer objc.release(move store)
-    objc.with_autorelease_pool({ => events_in(store, from, to)? })
+    objc.with_autorelease_pool({ =>
+        let store = EventKit.new_store(EventKit.store_class())
+        defer objc.release(move store)
+        events_in(store, from, to)?
+    })
 }
