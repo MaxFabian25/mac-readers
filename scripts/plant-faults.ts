@@ -1033,6 +1033,27 @@ const sign`,
     "",
     bun("command", "loads no settings or code from the folder it starts in"),
   ),
+  plant(
+    "the compiler's download ignores the user's proxy",
+    "src/blood.ts",
+    "  yield* run(program, args, cwd, more);\n",
+    "  yield* run(program, args, cwd);\n",
+    bun("blood", "the downloads use the user's proxy"),
+  ),
+  plant(
+    "git asks for a keychain to store the password of the user's proxy",
+    "src/blood.ts",
+    '{ GIT_CONFIG_NOSYSTEM: "1" }',
+    "{}",
+    bun("blood", "the downloads use the user's proxy"),
+  ),
+  plant(
+    "the build of a reader gets the user's proxy",
+    "src/blood.ts",
+    "  yield* run(yield* compiler, args, cwd);\n",
+    "  yield* download(yield* compiler, args, cwd);\n",
+    bun("blood", "the downloads use the user's proxy"),
+  ),
   // Dates and installing again.
   plant(
     "a due date without a time starts at midnight somewhere else",

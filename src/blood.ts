@@ -2,7 +2,7 @@
 // downloads it to target/, checks its checksum and leaves it there.
 // `bun --no-env-file src/blood.ts check calendar` runs it by hand.
 import { BunRuntime, BunServices } from "@effect/platform-bun";
-import { Effect, FileSystem, Schema, Stdio } from "effect";
+import { Config, Effect, FileSystem, Option, Schema, Stdio } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const ROOT = `${import.meta.dir}/..`;
@@ -30,12 +30,13 @@ export const unsupported = (arch: string, darwin: string) =>
     ? undefined
     : "The readers need a Mac with Apple silicon and macOS 15 or later. The README names the version for older Macs.";
 
-/** Runs a program with these settings and no others. Blood and Apple's compiler
- * obey settings, and another one could change the bytes of a reader. */
+/** Runs a program with these settings, `more` and no others. Blood and Apple's
+ * compiler obey settings, and another one could change the bytes of a reader. */
 const run = Effect.fnUntraced(function* (
   program: string,
   args: ReadonlyArray<string>,
   cwd: string,
+  more: Readonly<Record<string, string>> = {},
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const code = yield* spawner
@@ -46,8 +47,8 @@ const run = Effect.fnUntraced(function* (
           // Apple's compiler, also when Homebrew has another one.
           PATH: "/usr/bin:/bin",
           HOME: `${FOLDER}/home`,
-          BLOOD_CACHE_DIR: `${FOLDER}/packages`,
           MACOSX_DEPLOYMENT_TARGET: "15.0",
+          ...more,
         },
         extendEnv: false,
         stdout: "inherit",
@@ -58,6 +59,33 @@ const run = Effect.fnUntraced(function* (
   if (code !== 0) return yield* failed(`${program} ${args[0]} failed`);
 });
 
+const PROXY = [
+  "https_proxy",
+  "HTTPS_PROXY",
+  "all_proxy",
+  "ALL_PROXY",
+  "no_proxy",
+  "NO_PROXY",
+];
+/** The same for a program that downloads. Some networks reach the internet only
+ * through the proxy that the user has set. No build gets that setting. */
+const download = Effect.fnUntraced(function* (
+  program: string,
+  args: ReadonlyArray<string>,
+  cwd: string,
+) {
+  // Apple's git would store the proxy's password in the keychain. There is none
+  // in this HOME, so macOS would ask for one and git would wait.
+  const more: Record<string, string> = { GIT_CONFIG_NOSYSTEM: "1" };
+  for (const name of PROXY) {
+    const value = yield* Config.option(Config.String(name)).pipe(
+      Effect.mapError(() => failed(`cannot read ${name}`)),
+    );
+    if (Option.isSome(value)) more[name] = value.value;
+  }
+  yield* run(program, args, cwd, more);
+});
+
 /** The compiler's path, after a download when it is not there yet. */
 const compiler = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -66,7 +94,7 @@ const compiler = Effect.gen(function* () {
   yield* fs.makeDirectory(FOLDER, { recursive: true });
   const work = yield* fs.makeTempDirectoryScoped({ directory: FOLDER });
   const archive = `${work}/blood.tar.gz`;
-  yield* run(
+  yield* download(
     "/usr/bin/curl",
     ["--proto", "=https", "-fsSL", "--retry", "2", "-o", archive, ARCHIVE],
     work,
@@ -91,6 +119,11 @@ export const blood = Effect.fnUntraced(function* (
   cwd: string = `${ROOT}/blood`,
 ) {
   yield* run(yield* compiler, args, cwd);
+});
+
+/** Downloads Blood's own package, unless it is there already. */
+const fetchPackage = Effect.fnUntraced(function* (cwd: string) {
+  yield* download(yield* compiler, ["pkg", "fetch"], cwd);
 });
 
 /** Builds `<name>.main` to `to`. `code` is the hash of the one engine that the
@@ -118,7 +151,7 @@ export const buildProgram = Effect.fn("buildProgram")(function* (
       source.replace('CODE: str = ""', `CODE: str = "${code}"`),
     );
   }
-  yield* blood(["pkg", "fetch"], copy);
+  yield* fetchPackage(copy);
   yield* blood(["--db", store, "build", `${name}.main`, "-o", to], copy);
 });
 
@@ -126,7 +159,7 @@ if (import.meta.main) {
   BunRuntime.runMain(
     Effect.gen(function* () {
       // A new checkout holds only the checksum of Blood's own package.
-      yield* blood(["pkg", "fetch"]);
+      yield* fetchPackage(`${ROOT}/blood`);
       yield* blood(yield* (yield* Stdio.Stdio).args);
     }).pipe(Effect.provide(BunServices.layer)),
   );

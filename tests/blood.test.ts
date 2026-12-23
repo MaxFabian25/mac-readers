@@ -1,7 +1,7 @@
 // The compiler of the readers, and that it gives the same reader again.
 import { expect, test } from "bun:test";
 import * as fs from "node:fs";
-import { Effect, FileSystem, Layer } from "effect";
+import { ConfigProvider, Effect, FileSystem, Layer } from "effect";
 import { blood, buildProgram, unsupported } from "../src/blood.ts";
 import {
   fakeSpawner,
@@ -32,6 +32,39 @@ test("a compiler with another checksum does not run", async () => {
   expect(failure).toContain("not the pinned");
   // The download, and neither the unpacking nor the compiler.
   expect(ran).toHaveLength(1);
+});
+
+// Some networks reach the internet only through a proxy.
+test("the downloads use the user's proxy and the build gets no setting", async () => {
+  const ran: Array<string> = [];
+  const { failure } = await printed(
+    buildProgram("calendar", "/made-up/reader").pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          fakeSpawner(ran),
+          FileSystem.layerNoop({
+            exists: () => Effect.succeed(true),
+            remove: () => Effect.void,
+            copy: () => Effect.void,
+          }),
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({
+              env: { https_proxy: "http://made-up:1", BLOOD_THREADS: "1" },
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+  expect(failure).toBe("");
+  const [fetched = "", built = ""] = ran;
+  expect(fetched).toContain("https_proxy=http://made-up:1 ");
+  expect(fetched).toContain("GIT_CONFIG_NOSYSTEM=1 ");
+  expect(fetched).toEndWith("pkg fetch");
+  expect(built).toContain(" build calendar.main ");
+  expect(built).not.toContain("made-up:1");
+  expect(built).not.toContain("GIT_CONFIG");
+  expect(ran.join()).not.toContain("BLOOD_THREADS");
 });
 
 // Another reader would lose the permission that the user gave to this one.
