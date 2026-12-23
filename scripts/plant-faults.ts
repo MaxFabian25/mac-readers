@@ -674,6 +674,16 @@ const sign`,
     bun("blood-source", "only the listed calls write"),
   ),
   plant(
+    "a second socket after a line with one quote",
+    "blood/calendar/main.blood",
+    "    let inside = service.start(READER)?\n",
+    '    let width = READER.len() // Fits a 13" screen.\n    let _ = service.listen("/made-up", "/made-up/socket", 0)?\n    let _ = width\n    let inside = service.start(READER)?\n',
+    bun(
+      "blood-source",
+      "only the listed files name calls, listen or enter the sandbox",
+    ),
+  ),
+  plant(
     "a title in the log, by another call on two lines",
     "blood/calendar/eventkit.blood",
     "    let status = EventKit.event_status(event)\n",
