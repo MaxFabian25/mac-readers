@@ -1,6 +1,5 @@
 namespace calendar
 
-/// Events from the accounts on this Mac.
 layer ThisMac: Source needs { EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } {
     fn access() -> service.Access { calendar.access() }
     fn calendars() -> Vec<Calendar> fails { apple.Nothing } { read_calendars()? }

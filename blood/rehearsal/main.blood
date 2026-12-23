@@ -81,7 +81,6 @@ layer Names: contacts.Source needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     }
 }
 
-/// Routes that no reader has, to try the server itself.
 priv fn odd(request: service.Request) -> service.Reply needs { Waits } {
     match request.path() {
         "/v1/names" => service.Reply { status: 200, body: "{\"ok\":true}" }
@@ -112,7 +111,6 @@ priv fn run(reader: str) needs {
     }
 }
 
-/// Runs the reader that `REHEARSE` names. With `rules` it prints the sandbox's rules.
 pub fn main() -> u8 {
     provide {
         Events, NamedZone, Reminders, Names, Waits, Zones, apple.Foundation

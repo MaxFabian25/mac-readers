@@ -1,6 +1,5 @@
 namespace reminders
 
-/// Reminders from the accounts on this Mac.
 layer ThisMac: Source needs { EventKit, apple.Foundation, apple.Waiting, objc.AutoreleasePool, objc.ObjcArc, objc.BlockRuntime } {
     fn access() -> service.Access { reminders.access() }
     fn fetch(from: Option<f64>, to: Option<f64>) -> Fetched { read_reminders(from, to, PATIENCE) }

@@ -7,17 +7,13 @@ pub const READER: str = "contacts"
 
 pub fn routes() -> Vec<str> { ["/v1/health", "/v1/names"] }
 
-/// The most addresses that one request may name.
 priv const MAX_HANDLES: u64 = 50
 
 /// A number from the range kept for fiction, so nobody has it.
 priv const NOBODY: str = "+12025550100"
 
-/// Where names come from: the Contacts framework, or made-up ones in tests.
 pub service Source {
     fn access() -> service.Access;
-    /// The name fields of every contact that matches `handle`. Runs only when access is
-    /// granted or limited.
     fn matches(handle: Handle) -> Vec<RawName> fails { apple.Nothing };
 }
 
@@ -27,7 +23,6 @@ priv struct Name { handle: str, name: Option<str> }
 @derive(std.Json)
 priv struct Names { version: u32, names: Vec<Name> }
 
-/// The handles of a query string.
 priv fn handles(query: str) -> Vec<Handle> fails { service.Refused } {
     let found: Vec<Handle> = []
     for (key, value) in service.pairs(query) {
@@ -54,7 +49,6 @@ priv fn health(access: service.Access, allowed: bool) -> service.Reply needs { S
     service.Reply.health(READER, access)
 }
 
-/// Answers one request.
 pub fn route(request: service.Request) -> service.Reply needs { Source } {
     if request.refusal() is .Some(refusal) { return refusal }
     let path = request.path()

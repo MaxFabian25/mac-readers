@@ -1,9 +1,5 @@
-/// The macOS sandbox that every reader puts itself in before it reads anything. macOS
-/// enforces it, so it holds even if a later change to the code, or a library it uses,
-/// tries to go further. A process cannot leave it again.
 namespace service
 
-/// Why a reader will not start.
 pub struct Stop { pub reason: str }
 
 pub extern service Mac {
@@ -37,7 +33,6 @@ priv const FRAMEWORKS: str = """
 
     """
 
-/// `path` as a filter in the sandbox's rule language.
 pub fn filter(kind: str, path: str) -> str {
     let escaped = path.replace("\\", "\\\\").replace("\"", "\\\"")
     " ($kind \"$escaped\")"
@@ -50,11 +45,10 @@ pub fn framework_rules(home: str) -> str {
     "$FRAMEWORKS(allow file-write*$writable)\n"
 }
 
-/// The rules for reading one SQLite database at `path`. They name what is open, and the
-/// rest is closed.
-///
 /// SQLite looks at each folder on the way to the database, and whether an unfinished
 /// change lies beside it. It shares its lock table, the -shm file, with Messages.
+///
+/// These rules name what is open, and the rest is closed.
 pub fn database_rules(path: str) -> str {
     let above = filter("literal", "/")
     for i in 1..path.len() { if path.byte(i) == 47 { above.push(filter("literal", path[0..i])) } }
@@ -65,12 +59,10 @@ pub fn database_rules(path: str) -> str {
     "(version 1)\n(deny default)\n(allow file-read-metadata$above$journal)\n(allow file-read*$database$wal$shm)\n(allow file-write-data$shm)\n"
 }
 
-/// `text` for a call of macOS, which ends a text at its first zero byte.
 pub fn c_text(text: str) -> std.ffi.CStr needs { std.mem.Arena } fails { Stop } {
     try { std.ffi.CStr.from_str(text)? } catch { std.Malformed { .. } => fail Stop { reason: "a path or a sandbox rule holds a zero byte" } }
 }
 
-/// The text before the first zero in `bytes`.
 pub fn text_before_zero(bytes: [u8]) -> str {
     std.text.from_utf8_lossy(bytes[0..std.bytes.find_byte(bytes, 0, bytes.len(), 0)])
 }
@@ -87,13 +79,11 @@ pub fn enter(rules: str) needs { Mac, std.mem.Arena } fails { Stop } {
     fail Stop { reason: "macOS refused the sandbox: ${text_before_zero(reason)}" }
 }
 
-/// `path` without links, or nothing when it does not exist.
 pub fn real_path(path: str) -> Option<str> needs { Mac, std.mem.Arena } fails { Stop } {
     let real: [u8; 1024] = [0; 1024]
     if Mac.real_path(c_text(path)?, mut real) is .None { .None } else { .Some(text_before_zero(real)) }
 }
 
-/// The real path of the home folder.
 pub fn home() -> str needs { Mac, std.mem.Arena } fails { Stop } {
     let named: [u8; 1024] = [0; 1024]
     if Mac.setting(c"HOME") is .Some(setting) {

@@ -1,16 +1,13 @@
 /// The Calendar reader's routes: `GET /v1/health`, `/v1/calendars` and
-/// `/v1/events?from=ISO&to=ISO`. The tests drive them with made-up events.
+/// `/v1/events?from=ISO&to=ISO`.
 namespace calendar
 
 pub const READER: str = "calendar"
 
-/// The longest window that one request may ask for.
 priv const MAX_DAYS: i64 = 62
 
 pub fn routes() -> Vec<str> { ["/v1/health", "/v1/calendars", "/v1/events"] }
 
-/// Where events come from: `EventKit`, or made-up ones in tests. The reads run only when
-/// access is granted.
 pub service Source {
     fn access() -> service.Access;
     fn calendars() -> Vec<Calendar> fails { apple.Nothing };
@@ -42,7 +39,6 @@ priv fn calendars() -> service.Reply needs { Source } fails { apple.Nothing } {
     if calendars.is_empty() { no_calendars() } else { service.Reply.ok(CalendarList { version: service.API_VERSION, calendars }) }
 }
 
-/// The two ends of the window that `query` asks for.
 priv fn window(query: str) -> (service.Instant, service.Instant) fails { service.Refused } {
     let window = service.Window.parse(query)?
     let .Some(from) = window.from else { fail service.Refused { detail: "query parameter `from` is required" } }
@@ -60,7 +56,6 @@ priv fn events(query: str) -> service.Reply needs { Source, MacZone } fails { ap
     service.Reply.ok(EventList { version: service.API_VERSION, from: from.iso(), to: to.iso(), events })
 }
 
-/// Answers one request.
 pub fn route(request: service.Request) -> service.Reply needs { Source, MacZone } {
     if request.refusal() is .Some(refusal) { return refusal }
     let path = request.path()

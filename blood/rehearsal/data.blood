@@ -1,5 +1,3 @@
-/// The made-up data, which a test writes to `data.json` in its home folder. It is read
-/// again for every request.
 namespace rehearsal
 
 @derive(std.Json)
@@ -19,11 +17,8 @@ pub struct Match { handle: str, names: Vec<Name> }
 
 @derive(std.Json)
 pub struct Data {
-    /// What macOS lets the reader do.
     access: str
-    /// `done`, or how reading fails: `failed`, or `timedOut` for Reminders.
     outcome: str = "done"
-    /// The Mac's time zone.
     zone: str = "Europe/Paris"
     calendars: Vec<calendar.Calendar> = []
     events: Vec<Event> = []
@@ -42,7 +37,6 @@ pub fn access() -> service.Access needs { std.sys.Fs, std.sys.Env } {
 
 pub fn say(text: str) needs { std.sys.Stdio } { try { std.sys.Stdio.write_out(text)? } catch { _ => () } }
 
-/// Says what was asked for, so that a test sees when nothing was read.
 pub fn asked(what: str) needs { std.sys.Stdio } { say("asked $what\n") }
 
 pub fn answers() needs { std.sys.Fs, std.sys.Env } fails { apple.Nothing } { if data().outcome != "done" { fail apple.Nothing {} } }

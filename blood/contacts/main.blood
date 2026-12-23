@@ -1,6 +1,5 @@
 namespace contacts
 
-/// Names from the accounts on this Mac.
 layer ThisMac: Source needs { ContactsKit, apple.Foundation, apple.Waiting, objc.AutoreleasePool, objc.ObjcArc, objc.BlockRuntime } {
     fn access() -> service.Access { contacts.access() }
     fn matches(handle: Handle) -> Vec<RawName> fails { apple.Nothing } { provide { std.mem.Arena } { read_names(handle)? } }

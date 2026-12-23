@@ -45,7 +45,8 @@ test("the same source gives the same reader, whatever was built before", async (
   const first = await hashOf("calendar", "first");
   await hashOf("contacts", "between");
   expect(await hashOf("calendar", "second")).toBe(first);
-}, 60_000);
+  // A build takes a second, or most of a minute on a busy Mac.
+}, 300_000);
 
 test("only a Mac with Apple silicon and macOS 15 can build the readers", () => {
   // macOS 15 is Darwin 24.

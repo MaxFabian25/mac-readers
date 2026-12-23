@@ -20,7 +20,7 @@ const CHECKS: Readonly<Record<string, string>> = {
   test: "bun --no-env-file test tests",
   audit: "bun audit --audit-level=high",
 };
-/** Takes minutes, so it runs only when named. */
+/** Takes minutes, so it runs only when named or when a pull request needs it. */
 const FAULTS = "bun --no-env-file scripts/plant-faults.ts";
 const commands: Readonly<Record<string, string>> = {
   ...CHECKS,

@@ -1,18 +1,15 @@
-/// Reads one HTTP request from the bytes that a client sent.
 namespace service
 
 /// The most that a request may hold. Fifty addresses fit, each of its longest.
 priv const LONGEST: u64 = 65_536
 
 pub enum Arrived {
-    /// The client has more to send.
     Part
     Whole { request: Request }
     Bad
 }
 
-/// The request in `bytes`, up to the empty line that ends it. A body is not read,
-/// because no route takes one.
+/// A body is not read, because no route takes one.
 pub fn Arrived.from(bytes: [u8]) -> Arrived {
     let .Some(end) = end_of_head(bytes) else { return if bytes.len() > LONGEST { .Bad } else { .Part } }
     let head = try { std.text.from_utf8_slice(bytes[0..end])? } catch { std.Malformed { .. } => return .Bad }
@@ -27,14 +24,12 @@ pub fn Arrived.from(bytes: [u8]) -> Arrived {
     .Whole { request: Request { method: first[0].clone(), host, url: first[1].clone() } }
 }
 
-/// Where the empty line after the headers begins.
 priv fn end_of_head(bytes: [u8]) -> Option<u64> {
     let mark: [u8; 4] = [13, 10, 13, 10]
     for at in 0..bytes.len() { if bytes.len() - at >= 4 && bytes[at..at + 4] == mark[0..4] { return .Some(at) } }
     .None
 }
 
-/// `reply` as the bytes to send. A `HEAD` request gets no body.
 pub fn Reply.bytes(reply: Reply, method: str) -> str {
     let name = match reply.status {
         200 => "OK", 400 => "Bad Request", 403 => "Forbidden", 404 => "Not Found"

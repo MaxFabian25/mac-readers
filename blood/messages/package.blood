@@ -1,5 +1,3 @@
-/// The gate of the Messages reader: the program that holds Full Disk Access. `symbols` is
-/// every call to macOS it may make itself. None of them reads a file.
 Package {
     name: "messages"
     entry: "messages.main"

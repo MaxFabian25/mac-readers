@@ -64,7 +64,7 @@ To remove everything, run `~/.mac-readers/bin/mac-readers uninstall`, or add the
 
 ### Older Macs
 
-The compiler of the readers doesn't support Intel Macs or macOS 14. The last version for them is on the branch `older-macs`. It needs macOS 14.4 or later and [Rust](https://rustup.rs), and it gets no updates. Install it as above, with `--branch older-macs` in place of `--branch tested`.
+The compiler of the readers doesn't support Intel Macs or macOS 14. The last version for them is on the branch `older-macs`. It needs macOS 14.4 or later and [Rust](https://rustup.rs), and it gets no more fixes. Install it as above, with `--branch older-macs` in place of `--branch tested`.
 
 ## What each tool returns
 

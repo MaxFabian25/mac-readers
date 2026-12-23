@@ -1,7 +1,6 @@
 namespace service
 
-/// The folder in the user's home that holds everything `mac-readers` installs. The
-/// TypeScript side names the same path in `src/readers.ts`.
+/// `src/readers.ts` names the same folder.
 pub const FOLDER_IN_HOME: str = ".mac-readers"
 
 /// Shows that this process is in the sandbox, and holds the listener that it opened before.
@@ -9,8 +8,7 @@ pub const FOLDER_IN_HOME: str = ".mac-readers"
 /// neither can come first.
 @derive(Copy) pub struct Inside { priv listener: i32 }
 
-/// Starts the reader `name` in a fixed order, the socket and then the sandbox, so that
-/// nothing that reads the user's data runs outside it.
+/// The socket comes first and then the sandbox, which would not let the reader listen.
 pub fn start(name: str) -> Inside needs { LogFile, Mac, Sockets, std.mem.Arena } fails { Stop } {
     let home = home()?
     let folder = "$home/$FOLDER_IN_HOME/run"

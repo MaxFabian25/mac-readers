@@ -1,7 +1,5 @@
-/// The addresses that the reader looks up, and the name it serves for each.
 namespace contacts
 
-/// A phone number or an email address to look up.
 @derive(Eq, Show)
 pub enum Handle {
     /// `+` and 3 to 15 digits.
@@ -10,7 +8,6 @@ pub enum Handle {
     Email { address: str }
 }
 
-/// Whether `text` has at least one character, and only letters, digits and `others`.
 priv fn made_of(text: str, others: str) -> bool {
     for i in 0..text.len() {
         let byte = text.byte(i)
@@ -29,7 +26,6 @@ priv fn is_email(text: str) -> bool {
     made_of(local, "._%+-") && made_of(domain, ".-") && domain.contains(".") && !domain.starts_with(".") && !domain.ends_with(".") && text.len() <= 254
 }
 
-/// Reads a decoded address, or gives nothing when it is neither shape.
 pub fn Handle.parse(text: str) -> Option<Handle> {
     if text.starts_with("+") { if is_phone(text) { .Some(.Phone { number: text.clone() }) } else { .None } }
     else if is_email(text) { .Some(.Email { address: text.clone() }) }
@@ -38,11 +34,9 @@ pub fn Handle.parse(text: str) -> Option<Handle> {
 
 pub fn Handle.text(handle: Handle) -> str { match handle { .Phone { number } => number.clone(), .Email { address } => address.clone() } }
 
-/// The three name fields of one matching contact.
 @derive(Eq, Show)
 pub struct RawName { pub given: str, pub family: str, pub organization: str }
 
-/// "Given Family", or the organisation when both are empty.
 priv fn written(raw: RawName) -> str {
     let given = service.trimmed(raw.given)
     let family = service.trimmed(raw.family)

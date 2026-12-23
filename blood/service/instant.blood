@@ -1,6 +1,5 @@
-/// Timestamps in query strings and replies: RFC 3339 with an offset in, and UTC with
-/// milliseconds out. The standard library's timestamps end in the year 2262, and
-/// Reminders and Calendar can hold later ones.
+/// The standard library's timestamps end in the year 2262, and Reminders and Calendar can
+/// hold later ones.
 namespace service
 
 /// A moment as seconds and nanoseconds since 1970, in the years 0 to 9999.
@@ -16,7 +15,6 @@ priv fn instant(seconds: i64, nano: u32) -> Option<Instant> {
     if seconds < FIRST || seconds >= END { .None } else { .Some(Instant { seconds, nano }) }
 }
 
-/// The moment `unix` seconds after 1970, or nothing for one that no reply can write.
 pub fn Instant.from_unix(unix: f64) -> Option<Instant> {
     if !(unix >= FIRST.to_f64() && unix < END.to_f64()) { return .None }
     let whole = std.f64.floor(unix)
@@ -26,10 +24,8 @@ pub fn Instant.from_unix(unix: f64) -> Option<Instant> {
 
 pub fn Instant.unix(at: Instant) -> f64 { at.seconds.to_f64() + at.nano.to_f64() / 1_000_000_000.0 }
 
-/// `at` moved by whole seconds, or nothing beyond the years it can hold.
 pub fn Instant.moved(at: Instant, seconds: i64) -> Option<Instant> { instant(at.seconds + seconds, at.nano) }
 
-/// Whether more than `days` lie between `from` and the later `to`.
 pub fn Instant.longer_than(from: Instant, to: Instant, days: i64) -> bool {
     let seconds = to.seconds - from.seconds
     seconds > days * DAY || (seconds == days * DAY && to.nano > from.nano)
@@ -59,10 +55,8 @@ priv fn days_of(seconds: i64) -> i64 {
     if seconds % DAY < 0 { days - 1 } else { days }
 }
 
-/// `number` with at least two digits.
 priv fn two(number: i64) -> str { if number < 10 { "0$number" } else { "$number" } }
 
-/// The number that the `len` digits at `at` spell.
 priv fn digits(text: [u8], at: u64, len: u64) -> Option<i64> {
     if at + len > text.len() { return .None }
     let number: i64 = 0
@@ -75,7 +69,6 @@ priv fn digits(text: [u8], at: u64, len: u64) -> Option<i64> {
 
 priv fn holds(text: [u8], at: u64, byte: u8) -> bool { at < text.len() && text[at] == byte }
 
-/// The day that `text` begins with, in days since 1970.
 priv fn day_in(text: [u8]) -> Option<i64> {
     let year = digits(text, 0, 4)?
     let month = std.time.Month.check(digits(text, 5, 2)?.to_u8())?
@@ -85,7 +78,6 @@ priv fn day_in(text: [u8]) -> Option<i64> {
     .Some(std.time.days_from_civil(date))
 }
 
-/// How many seconds the offset at `at` is ahead of UTC. The text ends with it.
 priv fn offset_in(text: [u8], at: u64) -> Option<i64> {
     if at + 1 == text.len() && (text[at] == 90 || text[at] == 122) { return .Some(0) }
     if at + 6 != text.len() || !holds(text, at + 3, 58) { return .None }

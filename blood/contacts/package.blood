@@ -1,6 +1,3 @@
-/// The Contacts reader. `symbols` is every call to Contacts it may make: the access
-/// request, the lookup by phone number or email address, and the getters of the three
-/// name fields. The one setter tells the reader's own request whom to look for.
 Package {
     name: "contacts"
     entry: "contacts.main"

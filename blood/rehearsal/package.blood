@@ -1,5 +1,3 @@
-/// Only for the tests, and never installed. It runs the parts of the readers that touch no
-/// personal data: the server, the sandbox and the routes, on made-up data from a file.
 Package {
     name: "rehearsal"
     entry: "rehearsal.main"

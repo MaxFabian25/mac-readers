@@ -1,5 +1,4 @@
 /// The Reminders reader's routes: `GET /v1/health` and `/v1/reminders[?from=ISO][&to=ISO]`.
-/// The tests drive them with made-up reminders.
 namespace reminders
 
 pub const READER: str = "reminders"
@@ -11,14 +10,11 @@ pub const PATIENCE: i64 = 10_000_000_000
 
 priv const DAY: i64 = 86_400
 
-/// How a fetch ended.
 pub enum Fetched { Done { reminders: Vec<RawReminder> }, Failed, TimedOut }
 
-/// Where reminders come from: `EventKit`, or made-up ones in tests.
 pub service Source {
     fn access() -> service.Access;
-    /// The open reminders due from `from` to `to`, in seconds since 1970. Runs only when
-    /// access is granted.
+    /// The open reminders due from `from` to `to`, in seconds since 1970.
     fn fetch(from: Option<f64>, to: Option<f64>) -> Fetched;
 }
 
@@ -52,7 +48,6 @@ priv fn health(access: service.Access) -> service.Reply needs { Source } {
     service.Reply.health(READER, access)
 }
 
-/// Answers one request.
 pub fn route(request: service.Request) -> service.Reply needs { Source } {
     if request.refusal() is .Some(refusal) { return refusal }
     let path = request.path()

@@ -1,5 +1,4 @@
-/// What the readers make of Apple's answers, from made-up ones. No test opens a store, and
-/// so none asks macOS for a permission.
+/// No test here opens a store, so none asks macOS for a permission.
 namespace rehearsal
 
 extern service Parts {
@@ -13,7 +12,6 @@ extern service Parts {
     @objc("setTimeZone:") fn set_zone(parts: objc.Retained<reminders.Components>, zone: objc.Id<apple.NsTimeZone>)
 }
 
-/// A due date as a reminder has it, on a Mac in `mac`.
 struct Case { mac: str, day: (i64, i64, i64), time: Option<(i64, i64)>, own: Option<str>, unix: str, written: Option<str> }
 
 fn due(one: Case) -> Option<reminders.RawDue> needs { Parts, Zones, reminders.EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } {
@@ -33,9 +31,8 @@ fn due(one: Case) -> Option<reminders.RawDue> needs { Parts, Zones, reminders.Ev
     objc.with_id(parts) { id => reminders.due_of(id, mac) }
 }
 
-/// A due time is read in its own zone or else the Mac's, and a date without one starts at
-/// midnight on this Mac. Inside the hour that summer time skips, the time moves on by an
-/// hour. In the hour that repeats, the first one counts.
+/// Inside the hour that summer time skips, `NSCalendar` moves the time on by an hour. In
+/// the hour that repeats, it takes the first one.
 test "a reminder is due when its parts say" {
     let cases: Vec<Case> = [
         Case { mac: "Europe/Paris", day: (2026, 12, 10), time: .Some((9, 30)), own: .Some("Asia/Tokyo"), unix: "2026-12-10T00:30:00.000Z", written: .None }
@@ -92,7 +89,6 @@ fn read(answer: apple.Answer) -> str needs { reminders.EventKit, apple.Foundatio
     try { "${reminders.read_all(answer)?.len()} reminders" } catch { apple.Nothing {} => "a failure" }
 }
 
-/// EventKit hands over nothing when a fetch fails, and an empty list when there are none.
 test "no list from Reminders is a failure and an empty list is not" {
     provide { Lists, reminders.EventKit, apple.Foundation, apple.Waiting, objc.Runtime, objc.DarwinAutoreleasePool, objc.TryRuntime, objc.ArcRuntime, objc.DarwinArc } {
         let answer = apple.Answer.awaited()
@@ -105,7 +101,6 @@ test "no list from Reminders is a failure and an empty list is not" {
     }
 }
 
-/// The block may answer long after the wait is over, or never.
 test "a wait ends when nobody answers, and an answer in time is seen" {
     provide { apple.Waiting } {
         let never = apple.Answer.awaited()

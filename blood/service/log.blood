@@ -2,8 +2,7 @@ namespace service
 
 pub extern service LogFile { fn write(fd: i32, @ptr from: [u8], len: u64) -> i64 = "write" }
 
-/// Writes one line to the reader's log. The lines are listed in
-/// tests/blood-source.test.ts, so that none can hold what was read.
+/// The lines are listed in tests/blood-source.test.ts, so that none can hold what was read.
 pub fn log(reader: str, line: str) needs { LogFile } {
     let whole = "$reader: $line\n"
     let _ = LogFile.write(2, whole, whole.len())

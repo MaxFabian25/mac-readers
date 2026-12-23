@@ -1,5 +1,3 @@
-/// A reader's only listener: a Unix socket in a folder that only the Mac user can open.
-/// Other accounts on the Mac cannot connect. Any process that runs as the same user can.
 namespace service
 
 pub extern service Sockets {
@@ -26,7 +24,6 @@ priv const ENOENT: i32 = 2
 priv const EEXIST: i32 = 17
 priv const ECONNREFUSED: i32 = 61
 
-/// What macOS calls the error `code`, such as `Permission denied (os error 13)`.
 pub fn error_text(code: i32) -> str needs { Mac, Sockets } {
     let text: [u8; 256] = [0; 256]
     let _ = Mac.copy_text(mut text, Sockets.describe(code), 256)
@@ -35,7 +32,6 @@ pub fn error_text(code: i32) -> str needs { Mac, Sockets } {
 
 priv fn cannot(action: str, path: str, code: i32) -> Stop needs { Mac, Sockets } { Stop { reason: "cannot $action $path: ${error_text(code)}" } }
 
-/// `path` up to its last part.
 priv fn above(path: str) -> str { path[0..path.rfind("/") ?? 0].clone() }
 
 priv fn number(bytes: [u8], at: u64, len: u64) -> u32 {
@@ -44,7 +40,6 @@ priv fn number(bytes: [u8], at: u64, len: u64) -> u32 {
     number
 }
 
-/// What is at a path itself, without following a link.
 @derive(Copy) priv struct Entry { mode: u32, owner: u32 }
 priv const KIND: u32 = 0o170000
 priv const FOLDER: u32 = 0o040000
@@ -60,7 +55,6 @@ priv fn entry(path: str) -> Option<Entry> needs { Mac, Sockets, std.mem.Arena } 
     .Some(Entry { mode: number(stat, 4, 2), owner: number(stat, 16, 4) })
 }
 
-/// Creates `folder` when it is missing. Another process may do the same at once.
 priv fn make(folder: str, mode: u16) needs { Mac, Sockets, std.mem.Arena } fails { Stop } {
     try { let _ = Sockets.mkdir(c_text(folder)?, mode)? } catch {
         std.os.Errno { code } => if code != EEXIST { fail cannot("create", folder, code) }
@@ -79,7 +73,6 @@ priv fn has_access_list(folder: str) -> bool needs { Mac, Sockets, std.mem.Arena
     false
 }
 
-/// Makes `folder` with mode `0700` when it is missing. `user` must own it, and nobody else may open it.
 pub fn make_private(folder: str, user: u32) needs { Mac, Sockets, std.mem.Arena } fails { Stop } {
     let parent = above(folder)
     if entry(parent)? is .None { make(parent, 0o777)? }
@@ -103,8 +96,6 @@ priv fn address(path: str) -> [u8; 106] fails { Stop } {
     to
 }
 
-/// Removes a socket left by a reader that exited without cleaning up. One that still
-/// accepts connections belongs to a running reader and stays.
 priv fn remove_stale(path: str) needs { Mac, Sockets, std.mem.Arena } fails { Stop } {
     let .Some(found) = entry(path)? else { return }
     if (found.mode & KIND) != SOCKET { fail Stop { reason: "$path exists and is not a socket" } }
@@ -117,7 +108,6 @@ priv fn remove_stale(path: str) needs { Mac, Sockets, std.mem.Arena } fails { St
     try { let _ = Sockets.remove(c_text(path)?)? } catch { std.os.Errno { code } => fail cannot("remove the stale socket", path, code), _ => ? }
 }
 
-/// A Unix socket that closes in every program that this one starts.
 priv fn new_socket(path: str) -> i32 needs { Mac, Sockets } fails { Stop } {
     try {
         let fd = Sockets.socket(1, 1, 0)?
@@ -127,9 +117,7 @@ priv fn new_socket(path: str) -> i32 needs { Mac, Sockets } fails { Stop } {
     } catch { std.os.Errno { code } => fail cannot("open a socket for", path, code) }
 }
 
-/// Listens on `folder/name.sock`, which only this user can open, and gives the listener.
-///
-/// It refuses, without touching the socket's path, when the folder is a link, belongs to
+/// Refuses, without touching the socket's path, when the folder is a link, belongs to
 /// another user or lets other users in through its mode or an access control list, when
 /// the path holds something other than a socket, and when another process listens on it.
 pub fn listen(folder: str, path: str, user: u32) -> i32 needs { Mac, Sockets, std.mem.Arena } fails { Stop } {

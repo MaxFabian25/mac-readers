@@ -1,20 +1,15 @@
-/// The reminders the reader serves, and how the values read off an `EKReminder` become
-/// one.
 namespace reminders
 
-/// When a reminder is due. For a due date without a time, `unix` is the start of that
-/// day on this Mac.
+/// For a due date without a time, `unix` is the start of that day on this Mac.
 @derive(Eq, Show)
 pub struct RawDue { pub unix: f64, pub day: Option<str> }
 
-/// The values read off one `EKReminder`.
 pub struct RawReminder {
     pub id: str
     pub list: str
     pub title: str
     pub notes: Option<str>
     pub due: Option<RawDue>
-    /// `EventKit`'s priority, 0 to 9.
     pub priority: u64
     pub completed: bool
 }
@@ -37,17 +32,14 @@ pub fn priority_word(value: u64) -> str {
     if value == 0 || value > 9 { "none" } else if value < 5 { "high" } else if value == 5 { "medium" } else { "low" }
 }
 
-/// `date` as `2026-12-10`, or nothing for a day that no calendar has.
 pub fn written_day(year: i64, month: i64, day: i64) -> Option<str> {
     if year < 0 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31 { return .None }
     let date = try { std.time.date(year.to_i32(), std.time.Month.check(month.to_u8())?, std.time.Day.check(day.to_u8())?)? } catch { std.Malformed { .. } => return .None }
     .Some(std.time.format_date(date))
 }
 
-/// A reminder in the window, with the moment it is due.
 priv struct Kept { at: Option<service.Instant>, raw: RawReminder }
 
-/// Whether the window holds something due at `at`. Without bounds it holds everything.
 priv fn holds(window: service.Window, due: Option<service.Instant>) -> bool {
     let .Some(at) = due else { return window.from is .None && window.to is .None }
     let started = match window.from { .Some(from) => from <= at, .None => true }
@@ -55,7 +47,6 @@ priv fn holds(window: service.Window, due: Option<service.Instant>) -> bool {
     started && open
 }
 
-/// The earlier due date first, those without one last, and then by title.
 priv fn order(a: Kept, b: Kept) -> Ordering {
     let due = match (a.at, b.at) {
         (.Some(first), .Some(second)) => first.cmp(second)

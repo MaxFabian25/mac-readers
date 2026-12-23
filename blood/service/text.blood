@@ -17,7 +17,6 @@ pub fn trimmed(text: str) -> str {
     if start < end { text[start..end].clone() } else { "" }
 }
 
-/// `text`, or nothing when it is missing or holds only white space.
 pub fn unless_blank(move given: Option<str>) -> Option<str> {
     let .Some(text) = given else { return .None }
     if trimmed(text).is_empty() { .None } else { .Some(text) }

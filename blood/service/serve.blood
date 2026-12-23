@@ -1,5 +1,3 @@
-/// The serve loop. It answers one request at a time, on one thread, and waits for no
-/// client: one that sends slowly or never reads its reply holds up nobody.
 namespace service
 
 @repr(C) @derive(Copy)
@@ -23,7 +21,6 @@ priv const ECONNRESET: i32 = 54
 priv const READABLE: i16 = 1
 priv const WRITABLE: i16 = 4
 
-/// More clients than this wait for their turn.
 priv const MOST_CLIENTS: u64 = 64
 /// A client that neither sends nor reads for so long is dropped. In nanoseconds.
 priv const PATIENCE: u64 = 30_000_000_000
@@ -34,8 +31,8 @@ priv struct Client { fd: i32, sent: std.bytes.Bytes, reply: str, taken: u64, unt
 /// `CLOCK_UPTIME_RAW`, which stands still while the Mac sleeps.
 priv fn now() -> u64 needs { Clients } { Clients.now(8) }
 
-/// Serves `route` until macOS closes the listener. The log gets the path, if it is one
-/// of `routes`, and the status of each request, never a query or a body.
+/// The log gets the path, if it is one of `routes`, and the status of each request, never
+/// a query or a body.
 pub fn serve(inside: Inside, reader: str, routes: Vec<str>, route: |Request| -> Reply) needs { Clients, LogFile, Mac, Sockets } fails { Stop } {
     let listener = inside.listener
     try {
@@ -72,7 +69,6 @@ priv fn wait(listener: i32, clients: Vec<Client>) -> Vec<Watched> needs { Client
     watched
 }
 
-/// Takes in the clients that wait at the listener.
 priv fn welcome(listener: i32, mut clients: Vec<Client>) needs { Clients, Sockets } fails { std.os.Errno } {
     while clients.len() < MOST_CLIENTS {
         let fd = try { Clients.accept(listener, .None, .None)? } catch {
@@ -88,7 +84,6 @@ priv fn welcome(listener: i32, mut clients: Vec<Client>) needs { Clients, Socket
     }
 }
 
-/// Takes in what `client` sent, and answers once the request is whole.
 priv fn hear(mut client: Client, reader: str, routes: Vec<str>, route: |Request| -> Reply) needs { Clients, LogFile, Mac, Sockets } {
     let part: [u8; 16384] = [0; 16384]
     let len = try { Clients.read(client.fd, mut part, 16384)? } catch {
@@ -117,7 +112,6 @@ priv fn hear(mut client: Client, reader: str, routes: Vec<str>, route: |Request|
     }
 }
 
-/// Sends as much of the reply as `client` takes now.
 priv fn answer(mut client: Client, reader: str) needs { Clients, LogFile, Mac, Sockets } {
     let rest: [u8] = client.reply[client.taken..client.reply.len()]
     let len = try { Clients.send(client.fd, rest, rest.len())? } catch {

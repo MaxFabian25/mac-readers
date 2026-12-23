@@ -1,6 +1,3 @@
-/// The Reminders reader. `symbols` is every call to EventKit it may make: getters, the
-/// access request, the query for open reminders, its fetch and its cancel. The setters
-/// change a copy of a date and a calendar that the reader made itself, to work out a time.
 Package {
     name: "reminders"
     entry: "reminders.main"

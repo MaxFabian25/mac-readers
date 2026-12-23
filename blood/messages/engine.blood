@@ -1,5 +1,3 @@
-/// Starts the engine. macOS checks that it is the program this gate was built for, and
-/// the gate looks for itself. The engine is in the sandbox before its first instruction.
 namespace messages
 
 pub extern service Launch {
@@ -30,7 +28,6 @@ pub extern service Launch {
 /// every other file too, so the sandbox allows this one file.
 pub const DATABASE_IN_HOME: str = "Library/Messages/chat.db"
 
-/// Beside the gate.
 priv const NAME: str = "mac-readers-messages-engine"
 /// Where the engine finds the socket and the log. `src/messages/gate.ts` names the same
 /// numbers.
@@ -46,7 +43,6 @@ priv const CODE_OF: u32 = 5
 priv const EPERM: i32 = 1
 priv const EINTR: i32 = 4
 
-/// The engine's hash, and no other program may be in its place.
 priv fn code() -> Vec<u8> fails { service.Stop } {
     if CODE.len() != 40 { fail cannot_start("this gate was built without its engine") }
     try { std.text.from_hex(CODE)? } catch { std.Malformed { .. } => fail cannot_start("this gate was built without its engine") }
@@ -85,8 +81,7 @@ pub fn engine_rules(home: str, program: str) -> str {
     rules
 }
 
-/// Turns this process into the engine, with no setting, no argument and the five open
-/// files it needs. Gives macOS's error, because it returns only when that failed.
+/// Gives macOS's error, because `POSIX_SPAWN_SETEXEC` returns only when it failed.
 priv fn become_engine(program: str, requirement: [u8], socket: i32) -> i32 needs { Launch, std.mem.Arena } fails { service.Stop } {
     let arguments: [u64; 2] = [service.c_text(NAME)?.as_ptr(), 0]
     let settings: [u64; 1] = [0]
@@ -108,7 +103,6 @@ priv fn become_engine(program: str, requirement: [u8], socket: i32) -> i32 needs
     Launch.spawn(.None, service.c_text(program)?, mut files, mut attributes, arguments, settings)
 }
 
-/// Runs in the child, and gives the error that kept it from becoming the engine.
 priv fn in_child(home: str, program: str, requirement: [u8], socket: i32, input: i32) -> i32 needs { Launch, service.LogFile, service.Mac, std.mem.Arena } {
     try {
         // Out of the way of the numbers that the engine expects. `F_DUPFD` leaves the copy
@@ -134,7 +128,6 @@ priv fn new_pipe() -> (i32, i32) needs { Launch } fails { std.os.Errno } {
     (ends[0], ends[1])
 }
 
-/// The path of the engine, which lies beside this program.
 priv fn beside() -> str needs { Launch, service.Mac, std.mem.Arena } fails { service.Stop } {
     let named: [u8; 1024] = [0; 1024]
     let len: u32 = 1024
@@ -143,10 +136,8 @@ priv fn beside() -> str needs { Launch, service.Mac, std.mem.Arena } fails { ser
     "${mine[0..mine.rfind("/") ?? 0]}/$NAME"
 }
 
-/// The engine, which reads nothing before it gets a path through `input`.
 @derive(Copy) pub struct Engine { pub process: i32, pub input: i32 }
 
-/// Starts the engine beside this program, answering on `listener`.
 pub fn start_engine(home: str, listener: i32) -> Engine needs { Launch, service.LogFile, service.Mac, service.Sockets, std.mem.Arena } fails { service.Stop } {
     let code = code()?
     let requirement = only(code)
@@ -180,7 +171,6 @@ priv const SIGNALS: [str; 32] = [
     "SIGTTIN", "SIGTTOU", "SIGIO", "SIGXCPU", "SIGXFSZ", "SIGVTALRM", "SIGPROF", "SIGWINCH", "SIGINFO", "SIGUSR1", "SIGUSR2"
 ]
 
-/// Waits until `process` ends, and gives how it did.
 pub fn ended(process: i32) -> str needs { Launch } fails { std.os.Errno } {
     let status: i32 = 0
     while true {

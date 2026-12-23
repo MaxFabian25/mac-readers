@@ -3,11 +3,10 @@
 /// lets the engine read what it lets the gate read.
 ///
 /// Whoever starts a program chooses its settings, its arguments and the files it has open,
-/// and Bun obeys such settings before any code of the engine runs. So nothing that the gate
-/// was started with reaches the engine.
+/// and Bun obeys such settings before any code of the engine runs. So the engine gets none
+/// of the gate's settings and arguments, and of its open files only the log.
 namespace messages
 
-/// Runs the engine until it ends, and gives why.
 priv fn run() -> str needs { Launch, service.LogFile, service.Mac, service.Sockets, std.mem.Arena } fails { service.Stop } {
     let home = service.home()?
     let folder = "$home/${service.FOLDER_IN_HOME}/run"
@@ -15,7 +14,6 @@ priv fn run() -> str needs { Launch, service.LogFile, service.Mac, service.Socke
     let listener = service.listen(folder, path, service.Sockets.user())?
     let engine = start_engine(home, listener)?
     let _ = Launch.close(listener)
-    // The gate needs nothing more.
     service.enter("(version 1)\n(deny default)\n")?
     service.log("messages", "listening on $path")
     // The engine answers once it has the database's path, and ends when this pipe closes,

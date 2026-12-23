@@ -1,7 +1,5 @@
-/// The query strings that the readers accept.
 namespace service
 
-/// Why a request is refused before anything is read.
 @derive(Eq, Show)
 pub struct Refused { pub detail: str }
 
@@ -44,12 +42,9 @@ pub fn pairs(query: str) -> Vec<(str, str)> {
     found
 }
 
-/// A span of time that may be open on either side.
 @derive(Eq, Show, Copy)
 pub struct Window { pub from: Option<Instant>, pub to: Option<Instant> }
 
-/// The `from` and `to` of a query string such as
-/// `from=2026-12-10T00:00:00Z&to=2026-12-17T00:00:00Z`.
 pub fn Window.parse(query: str) -> Window fails { Refused } {
     let window = Window { from: .None, to: .None }
     for (key, value) in pairs(query) {
