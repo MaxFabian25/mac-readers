@@ -144,6 +144,9 @@ pub fn start_engine(home: str, listener: i32) -> Engine needs { Launch, service.
     let program = beside()?
     try {
         let (input, to_engine) = new_pipe()?
+        // `F_SETNOSIGPIPE`: writing to an engine that is gone gives an error and does not
+        // end the gate, which then says why the engine ended.
+        let _ = Launch.control(to_engine, 73, 1)?
         let (failed, failure) = new_pipe()?
         let process = Launch.fork()?
         if process == 0 {

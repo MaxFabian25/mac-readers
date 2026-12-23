@@ -308,8 +308,8 @@ const PLANTS: ReadonlyArray<Plant> = [
   plant(
     "the gate takes any program for its engine",
     GATE,
-    " && found[0..20] == code",
-    "",
+    "Launch.ask(process, CODE_OF, mut found, 20) == 0 && found[0..20] == code",
+    "Launch.ask(process, CODE_OF, mut found, 20) < 99",
     finished(PROBE),
   ),
   plant(
