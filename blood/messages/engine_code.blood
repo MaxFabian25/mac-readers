@@ -1,5 +1,5 @@
 namespace messages
 
-/// The hash by which macOS knows the engine. `src/build-readers.ts` puts the real one here in
+/// The hash by which macOS knows the engine. `src/blood.ts` puts the real one here in
 /// the copy that it builds from, so a gate built without its engine starts nothing.
 priv const CODE: str = ""

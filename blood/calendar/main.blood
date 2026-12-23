@@ -12,11 +12,11 @@ layer SystemZone: MacZone needs { apple.Foundation, objc.AutoreleasePool, objc.O
 }
 
 priv fn run() needs { Source, MacZone, EventKit, service.Clients, service.LogFile, service.Mac, service.Sockets, objc.ObjcArc, objc.BlockRuntime, std.mem.Arena } fails { service.Stop } {
-    let listener = service.start(READER)?
+    let inside = service.start(READER)?
     let store = EventKit.new_store(EventKit.store_class())
     defer objc.release(move store)
-    request_access(store)
-    service.serve(listener, READER, routes()) { request => route(request) }?
+    request_access(inside, store)
+    service.serve(inside, READER, routes()) { request => route(request) }?
 }
 
 pub fn main() -> u8 {

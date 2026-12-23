@@ -50,14 +50,12 @@ pub fn access_of(status: i64) -> service.Access {
 
 pub fn access() -> service.Access needs { EventKit } { access_of(EventKit.status(EventKit.store_class(), EVENTS)) }
 
-priv fn say_answer(granted: bool, error: Option<std.ffi.Ptr<u8>>) needs { service.LogFile } {
-    service.log("calendar", "access granted: $granted")
-}
+priv fn say_answer(granted: bool) needs { service.LogFile } { service.log("calendar", "access granted: $granted") }
 
 /// Asks macOS for Calendar access. The first call shows the Allow prompt; later ones
 /// answer from the stored choice. The store stays, because the request needs it.
-pub fn request_access(store: objc.Retained<Store>) needs { EventKit, service.LogFile, objc.BlockRuntime } {
-    let block = EventKit.answered({ (granted, error) -> () => say_answer(granted, error) })
+pub fn request_access(inside: service.Inside, store: objc.Retained<Store>) needs { EventKit, service.LogFile, objc.BlockRuntime } {
+    let block = EventKit.answered({ (granted, _error) -> () => say_answer(granted) })
     EventKit.request(store, block)
     objc.once_block_release(move block)
 }

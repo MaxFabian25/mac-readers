@@ -7,11 +7,11 @@ layer ThisMac: Source needs { ContactsKit, apple.Foundation, apple.Waiting, objc
 }
 
 priv fn run() needs { Source, ContactsKit, service.Clients, service.LogFile, service.Mac, service.Sockets, objc.ObjcArc, objc.BlockRuntime, std.mem.Arena } fails { service.Stop } {
-    let listener = service.start(READER)?
+    let inside = service.start(READER)?
     let store = ContactsKit.new_store(ContactsKit.store_class())
     defer objc.release(move store)
-    request_access(store)
-    service.serve(listener, READER, routes()) { request => route(request) }?
+    request_access(inside, store)
+    service.serve(inside, READER, routes()) { request => route(request) }?
 }
 
 pub fn main() -> u8 {

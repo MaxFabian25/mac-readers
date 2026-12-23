@@ -34,9 +34,10 @@ priv struct Client { fd: i32, sent: std.bytes.Bytes, reply: str, taken: u64, unt
 /// `CLOCK_UPTIME_RAW`, which stands still while the Mac sleeps.
 priv fn now() -> u64 needs { Clients } { Clients.now(8) }
 
-/// Serves `route` on `listener` until macOS closes it. The log gets the path, if it is one
+/// Serves `route` until macOS closes the listener. The log gets the path, if it is one
 /// of `routes`, and the status of each request, never a query or a body.
-pub fn serve(listener: i32, reader: str, routes: Vec<str>, route: |Request| -> Reply) needs { Clients, LogFile, Mac, Sockets } fails { Stop } {
+pub fn serve(inside: Inside, reader: str, routes: Vec<str>, route: |Request| -> Reply) needs { Clients, LogFile, Mac, Sockets } fails { Stop } {
+    let listener = inside.listener
     try {
         do_not_wait(listener)?
         let clients: Vec<Client> = []

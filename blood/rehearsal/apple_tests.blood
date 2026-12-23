@@ -1,0 +1,120 @@
+/// What the readers make of Apple's answers, from made-up ones. No test opens a store, and
+/// so none asks macOS for a permission.
+namespace rehearsal
+
+extern service Parts {
+    @objc_class("NSDateComponents") fn parts() -> objc.ObjcClass
+    @objc("new") fn new_parts(cls: objc.ObjcClass) -> objc.Retained<reminders.Components>
+    @objc("setYear:") fn set_year(parts: objc.Retained<reminders.Components>, year: i64)
+    @objc("setMonth:") fn set_month(parts: objc.Retained<reminders.Components>, month: i64)
+    @objc("setDay:") fn set_day(parts: objc.Retained<reminders.Components>, day: i64)
+    @objc("setHour:") fn set_hour(parts: objc.Retained<reminders.Components>, hour: i64)
+    @objc("setMinute:") fn set_minute(parts: objc.Retained<reminders.Components>, minute: i64)
+    @objc("setTimeZone:") fn set_zone(parts: objc.Retained<reminders.Components>, zone: objc.Id<apple.NsTimeZone>)
+}
+
+/// A due date as a reminder has it, on a Mac in `mac`.
+struct Case { mac: str, day: (i64, i64, i64), time: Option<(i64, i64)>, own: Option<str>, unix: str, written: Option<str> }
+
+fn due(one: Case) -> Option<reminders.RawDue> needs { Parts, Zones, reminders.EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } {
+    let parts = Parts.new_parts(Parts.parts())
+    defer objc.release(move parts)
+    Parts.set_year(parts, one.day.0)
+    Parts.set_month(parts, one.day.1)
+    Parts.set_day(parts, one.day.2)
+    if one.time is .Some(time) { Parts.set_hour(parts, time.0); Parts.set_minute(parts, time.1) }
+    if one.own is .Some(name) {
+        let own = zone(name)
+        Parts.set_zone(parts, own)
+        objc.end_autoreleased(move own)
+    }
+    let mac = zone(one.mac)
+    defer objc.end_autoreleased(move mac)
+    objc.with_id(parts) { id => reminders.due_of(id, mac) }
+}
+
+/// A due time is read in its own zone or else the Mac's, and a date without one starts at
+/// midnight on this Mac. Inside the hour that summer time skips, the time moves on by an
+/// hour. In the hour that repeats, the first one counts.
+test "a reminder is due when its parts say" {
+    let cases: Vec<Case> = [
+        Case { mac: "Europe/Paris", day: (2026, 12, 10), time: .Some((9, 30)), own: .Some("Asia/Tokyo"), unix: "2026-12-10T00:30:00.000Z", written: .None }
+        Case { mac: "America/Los_Angeles", day: (2026, 12, 10), time: .Some((9, 30)), own: .Some("Asia/Tokyo"), unix: "2026-12-10T00:30:00.000Z", written: .None }
+        Case { mac: "Asia/Tokyo", day: (2026, 12, 10), time: .Some((9, 30)), own: .None, unix: "2026-12-10T00:30:00.000Z", written: .None }
+        Case { mac: "America/New_York", day: (2026, 12, 10), time: .Some((9, 30)), own: .None, unix: "2026-12-10T14:30:00.000Z", written: .None }
+        Case { mac: "Europe/Paris", day: (2026, 12, 10), time: .None, own: .None, unix: "2026-12-09T23:00:00.000Z", written: .Some("2026-12-10") }
+        Case { mac: "America/Los_Angeles", day: (2026, 12, 10), time: .None, own: .Some("Asia/Tokyo"), unix: "2026-12-10T08:00:00.000Z", written: .Some("2026-12-10") }
+        Case { mac: "Pacific/Kiritimati", day: (2026, 12, 10), time: .None, own: .None, unix: "2026-12-09T10:00:00.000Z", written: .Some("2026-12-10") }
+        Case { mac: "Europe/Paris", day: (2026, 3, 29), time: .Some((2, 30)), own: .None, unix: "2026-03-29T01:30:00.000Z", written: .None }
+        Case { mac: "Europe/Paris", day: (2026, 7, 1), time: .Some((12, 0)), own: .None, unix: "2026-07-01T10:00:00.000Z", written: .None }
+        Case { mac: "Europe/Paris", day: (2026, 10, 25), time: .Some((2, 30)), own: .None, unix: "2026-10-25T00:30:00.000Z", written: .None }
+    ]
+    provide { Parts, Zones, reminders.EventKit, apple.Foundation, objc.Runtime, objc.DarwinAutoreleasePool, objc.TryRuntime, objc.ArcRuntime, objc.DarwinArc } {
+        for one in cases {
+            let found = due(one)
+            assert found is .Some(_)
+            if found is .Some(found) {
+                assert found.day == one.written
+                let at = service.Instant.from_unix(found.unix)
+                assert at is .Some(_)
+                if at is .Some(at) { assert at.iso() == one.unix }
+            }
+        }
+    }
+}
+
+test "only full access lets Calendar and Reminders read" {
+    for (status, word) in [(3i64, "granted"), (0, "notDetermined"), (4, "denied"), (2, "denied"), (1, "denied"), (99, "denied")] {
+        assert calendar.access_of(status).word() == word
+        assert reminders.access_of(status).word() == word
+    }
+}
+
+test "only full or limited access lets Contacts read" {
+    for (status, word) in [(3i64, "granted"), (4, "limited"), (0, "notDetermined"), (2, "denied"), (1, "denied"), (99, "denied")] {
+        assert contacts.access_of(status).word() == word
+    }
+}
+
+/// Real contacts showed that macOS says "nobody" when a lookup by number does not ask for
+/// the numbers too. No test can read real contacts, so this one holds what the reader asks.
+test "a lookup asks for the field that macOS compares" {
+    assert contacts.keys_for(.Phone { number: "+12025550101" }) == ["givenName", "familyName", "organizationName", "phoneNumbers"]
+    assert contacts.keys_for(.Email { address: "someone@example.invalid" }) == ["givenName", "familyName", "organizationName", "emailAddresses"]
+}
+
+extern service Lists {
+    @objc_class("NSArray") fn lists() -> objc.ObjcClass
+    @objc("array") fn empty(cls: objc.ObjcClass) -> objc.Id<reminders.Reminders>
+}
+
+fn read(answer: apple.Answer) -> str needs { reminders.EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } {
+    try { "${reminders.read_all(answer)?.len()} reminders" } catch { apple.Nothing {} => "a failure" }
+}
+
+/// EventKit hands over nothing when a fetch fails, and an empty list when there are none.
+test "no list from Reminders is a failure and an empty list is not" {
+    provide { Lists, reminders.EventKit, apple.Foundation, apple.Waiting, objc.Runtime, objc.DarwinAutoreleasePool, objc.TryRuntime, objc.ArcRuntime, objc.DarwinArc } {
+        let answer = apple.Answer.awaited()
+        defer answer.end()
+        assert read(answer) == "a failure"
+        let none = Lists.empty(Lists.lists())
+        reminders.EventKit.keep(answer.list(), none)
+        objc.end_autoreleased(move none)
+        assert read(answer) == "0 reminders"
+    }
+}
+
+/// The block may answer long after the wait is over, or never.
+test "a wait ends when nobody answers, and an answer in time is seen" {
+    provide { apple.Waiting } {
+        let never = apple.Answer.awaited()
+        assert !never.arrives(20_000_000)
+        never.for_block().give()
+        never.end()
+        let given = apple.Answer.awaited()
+        given.for_block().give()
+        assert given.arrives(0)
+        given.end()
+    }
+}

@@ -4,14 +4,19 @@ namespace service
 /// TypeScript side names the same path in `src/readers.ts`.
 pub const FOLDER_IN_HOME: str = ".mac-readers"
 
+/// Shows that this process is in the sandbox, and holds the listener that it opened before.
+/// Only [[start]] makes one. What asks macOS for a permission and what serves takes it, so
+/// neither can come first.
+pub struct Inside { priv listener: i32 }
+
 /// Starts the reader `name` in a fixed order, the socket and then the sandbox, so that
-/// nothing that reads the user's data runs outside it. Gives the listener.
-pub fn start(name: str) -> i32 needs { LogFile, Mac, Sockets, std.mem.Arena } fails { Stop } {
+/// nothing that reads the user's data runs outside it.
+pub fn start(name: str) -> Inside needs { LogFile, Mac, Sockets, std.mem.Arena } fails { Stop } {
     let home = home()?
     let folder = "$home/$FOLDER_IN_HOME/run"
     let path = "$folder/$name.sock"
     let listener = listen(folder, path, Sockets.user())?
     enter(framework_rules(home))?
     log(name, "listening on $path")
-    listener
+    Inside { listener }
 }

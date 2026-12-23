@@ -11,7 +11,7 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
-            "EKEvent", "EKEventStore",
+            "EKEventStore",
             "authorizationStatusForEntityType:", "availability", "calendar",
             "calendarIdentifier", "calendarItemIdentifier", "calendarsForEntityType:",
             "count", "endDate", "eventIdentifier", "eventsMatchingPredicate:", "isAllDay",

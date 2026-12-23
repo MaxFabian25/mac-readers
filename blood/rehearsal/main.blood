@@ -96,12 +96,19 @@ priv fn run(reader: str) needs {
     calendar.Source, calendar.MacZone, reminders.Source, contacts.Source, Waits
     service.Clients, service.LogFile, service.Mac, service.Sockets, std.mem.Arena
 } fails { service.Stop } {
-    let listener = service.start(reader)?
+    if reader == "stranger" {
+        // As if another user started it.
+        let folder = "${service.home()?}/${service.FOLDER_IN_HOME}/run"
+        let _ = service.listen(folder, "$folder/$reader.sock", service.Sockets.user() + 1)?
+    }
+    let inside = service.start(reader)?
+    // macOS refuses other rules to a process that has some.
+    if reader == "twice" { service.enter("(version 1)\n(deny default)\n")? }
     match reader {
-        "calendar" => service.serve(listener, reader, calendar.routes()) { request => calendar.route(request) }?
-        "reminders" => service.serve(listener, reader, reminders.routes()) { request => reminders.route(request) }?
-        "contacts" => service.serve(listener, reader, contacts.routes()) { request => contacts.route(request) }?
-        _ => service.serve(listener, reader, ["/v1/names", "/v1/slow", "/v1/big", "/v1/trap"]) { request => odd(request) }?
+        "calendar" => service.serve(inside, reader, calendar.routes()) { request => calendar.route(request) }?
+        "reminders" => service.serve(inside, reader, reminders.routes()) { request => reminders.route(request) }?
+        "contacts" => service.serve(inside, reader, contacts.routes()) { request => contacts.route(request) }?
+        _ => service.serve(inside, reader, ["/v1/names", "/v1/slow", "/v1/big", "/v1/trap"]) { request => odd(request) }?
     }
 }
 

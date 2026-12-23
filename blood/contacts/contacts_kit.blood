@@ -50,8 +50,8 @@ priv fn say_answer(granted: bool) needs { service.LogFile } { service.log("conta
 
 /// Asks macOS for Contacts access. The first call shows the Allow prompt; later ones
 /// answer from the stored choice. The store stays, because the request needs it.
-pub fn request_access(store: objc.Retained<Store>) needs { ContactsKit, service.LogFile, objc.BlockRuntime } {
-    let block = ContactsKit.answered({ (granted, error) -> () => say_answer(granted) })
+pub fn request_access(inside: service.Inside, store: objc.Retained<Store>) needs { ContactsKit, service.LogFile, objc.BlockRuntime } {
+    let block = ContactsKit.answered({ (granted, _error) -> () => say_answer(granted) })
     ContactsKit.request(store, CONTACTS, block)
     objc.once_block_release(move block)
 }
@@ -105,7 +105,7 @@ priv fn collect(store: objc.Retained<Store>, handle: Handle, into: apple.Found) 
     let request = ContactsKit.init_request(ContactsKit.alloc_request(ContactsKit.request_class()), keys)
     defer objc.release(move request)
     ContactsKit.set_predicate(request, predicate)
-    let block = ContactsKit.keeping({ (contact, stop) -> () => ContactsKit.keep(into, contact) })
+    let block = ContactsKit.keeping({ (contact, _stop) -> () => ContactsKit.keep(into, contact) })
     let error: Option<std.ffi.Ptr<u8>> = .None
     let worked = ContactsKit.each(store, request, mut error, block)
     objc.block_release(move block)

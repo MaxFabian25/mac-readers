@@ -66,8 +66,8 @@ priv fn say_answer(granted: bool) needs { service.LogFile } { service.log("remin
 
 /// Asks macOS for Reminders access. The first call shows the Allow prompt; later ones
 /// answer from the stored choice. The store stays, because the request needs it.
-pub fn request_access(store: objc.Retained<Store>) needs { EventKit, service.LogFile, objc.BlockRuntime } {
-    let block = EventKit.answered({ (granted, error) -> () => say_answer(granted) })
+pub fn request_access(inside: service.Inside, store: objc.Retained<Store>) needs { EventKit, service.LogFile, objc.BlockRuntime } {
+    let block = EventKit.answered({ (granted, _error) -> () => say_answer(granted) })
     EventKit.request(store, block)
     objc.once_block_release(move block)
 }
@@ -124,7 +124,7 @@ priv fn read_reminder(reminder: objc.Id<ReminderRef>, mac_zone: objc.Id<apple.Ns
 
 /// Copies the reminders that `EventKit` handed to the block. When it handed over
 /// nothing, that is a failure and not an empty list.
-priv fn read_all(answer: apple.Answer) -> Vec<RawReminder> needs { EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } fails { apple.Nothing } {
+pub fn read_all(answer: apple.Answer) -> Vec<RawReminder> needs { EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } fails { apple.Nothing } {
     let kept = answer.list()
     if EventKit.answers(kept) == 0 { fail apple.Nothing {} }
     let found = EventKit.answer_at(kept, 0)
