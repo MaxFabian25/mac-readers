@@ -1,0 +1,48 @@
+/// The made-up data, which a test writes to `data.json` in its home folder. It is read
+/// again for every request.
+namespace rehearsal
+
+@derive(std.Json)
+pub struct Event {
+    id: str, calendarId: Option<str>, calendar: str, title: str, start: f64, end: f64, allDay: bool
+    timeZone: Option<str>, status: str, free: bool, location: Option<str>
+}
+
+@derive(std.Json)
+pub struct Reminder { id: str, list: str, title: str, notes: Option<str>, due: Option<f64>, day: Option<str>, priority: u64, completed: bool }
+
+@derive(std.Json)
+pub struct Name { given: str, family: str, organization: str }
+
+@derive(std.Json)
+pub struct Match { handle: str, names: Vec<Name> }
+
+@derive(std.Json)
+pub struct Data {
+    /// What macOS lets the reader do.
+    access: str
+    /// `done`, or how reading fails: `failed`, or `timedOut` for Reminders.
+    outcome: str = "done"
+    /// The Mac's time zone.
+    zone: str = "Europe/Paris"
+    calendars: Vec<calendar.Calendar> = []
+    events: Vec<Event> = []
+    reminders: Vec<Reminder> = []
+    contacts: Vec<Match> = []
+}
+
+pub fn data() -> Data needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    try { std.json.decode<Data>(std.sys.Fs.read_text("$home/data.json")?)? } catch { _ => Data { access: "denied", outcome: "failed" } }
+}
+
+pub fn access() -> service.Access needs { std.sys.Fs, std.sys.Env } {
+    match data().access { "granted" => .Granted, "limited" => .Limited, "notDetermined" => .NotDetermined, _ => .Denied }
+}
+
+pub fn say(text: str) needs { std.sys.Stdio } { try { std.sys.Stdio.write_out(text)? } catch { _ => () } }
+
+/// Says what was asked for, so that a test sees when nothing was read.
+pub fn asked(what: str) needs { std.sys.Stdio } { say("asked $what\n") }
+
+pub fn answers() needs { std.sys.Fs, std.sys.Env } fails { apple.Nothing } { if data().outcome != "done" { fail apple.Nothing {} } }

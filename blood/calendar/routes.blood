@@ -1,0 +1,78 @@
+/// The Calendar reader's routes: `GET /v1/health`, `/v1/calendars` and
+/// `/v1/events?from=ISO&to=ISO`. The tests drive them with made-up events.
+namespace calendar
+
+pub const READER: str = "calendar"
+
+/// The longest window that one request may ask for.
+priv const MAX_DAYS: i64 = 62
+
+pub fn routes() -> Vec<str> { ["/v1/health", "/v1/calendars", "/v1/events"] }
+
+/// Where events come from: `EventKit`, or made-up ones in tests. The reads run only when
+/// access is granted.
+pub service Source {
+    fn access() -> service.Access;
+    fn calendars() -> Vec<Calendar> fails { apple.Nothing };
+    /// Every occurrence that overlaps `from` to `to`, in seconds since 1970.
+    fn events(from: f64, to: f64) -> Vec<RawEvent> fails { apple.Nothing };
+}
+
+/// How many seconds this Mac's clocks are ahead of UTC at `unix`.
+pub service MacZone { fn offset(unix: f64) -> i64; }
+
+@derive(std.Json)
+priv struct CalendarList { version: u32, calendars: Vec<Calendar> }
+
+@derive(std.Json)
+priv struct EventList { version: u32, from: str, to: str, events: Vec<Event> }
+
+/// Calendar gives an empty list when its service does not answer. A Mac that may be read
+/// has at least one calendar, so none at all is a failure.
+priv fn no_calendars() -> service.Reply {
+    service.Reply.failure(500, "noCalendars", "macOS gave it no calendars at all, so nothing was read")
+}
+
+priv fn health(access: service.Access) -> service.Reply needs { Source } fails { apple.Nothing } {
+    if access is .Granted && Source.calendars()?.is_empty() { no_calendars() } else { service.Reply.health(READER, access) }
+}
+
+priv fn calendars() -> service.Reply needs { Source } fails { apple.Nothing } {
+    let calendars = Source.calendars()?
+    if calendars.is_empty() { no_calendars() } else { service.Reply.ok(CalendarList { version: service.API_VERSION, calendars }) }
+}
+
+/// The two ends of the window that `query` asks for.
+priv fn window(query: str) -> (service.Instant, service.Instant) fails { service.Refused } {
+    let window = service.Window.parse(query)?
+    let .Some(from) = window.from else { fail service.Refused { detail: "query parameter `from` is required" } }
+    let .Some(to) = window.to else { fail service.Refused { detail: "query parameter `to` is required" } }
+    if from.longer_than(to, MAX_DAYS) { fail service.Refused { detail: "the window is longer than $MAX_DAYS days" } }
+    (from, to)
+}
+
+priv fn events(query: str) -> service.Reply needs { Source, MacZone } fails { apple.Nothing, service.Refused } {
+    let (from, to) = window(query)?
+    let events: Vec<Event> = []
+    for raw in move Source.events(from.unix(), to.unix())? { if (move raw).served() is .Some(event) { events.push(event) } }
+    if events.is_empty() && Source.calendars()?.is_empty() { return no_calendars() }
+    events.sort_by { a, b => a.start.cmp(b.start) }
+    service.Reply.ok(EventList { version: service.API_VERSION, from: from.iso(), to: to.iso(), events })
+}
+
+/// Answers one request.
+pub fn route(request: service.Request) -> service.Reply needs { Source, MacZone } {
+    if request.refusal() is .Some(refusal) { return refusal }
+    let path = request.path()
+    if !routes().contains(path) { return service.Reply.unknown_route(routes()) }
+    let access = Source.access()
+    try {
+        if path == "/v1/health" { health(access)? }
+        else if !(access is .Granted) { service.Reply.no_access("Calendar", access) }
+        else if path == "/v1/calendars" { calendars()? }
+        else { events(request.query())? }
+    } catch {
+        apple.Nothing {} => service.Reply.nothing_read()
+        service.Refused { detail } => service.Reply.failure(400, "badRequest", detail)
+    }
+}

@@ -1,0 +1,17 @@
+/// The gate of the Messages reader: the program that holds Full Disk Access. `symbols` is
+/// every call to macOS it may make itself. None of them reads a file.
+Package {
+    name: "messages"
+    entry: "messages.main"
+    caps: []
+    deps: [Dep { name: "service", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: [
+            "_NSGetExecutablePath", "_exit", "amfi_launch_constraint_set_spawnattr", "chdir",
+            "close", "csops", "dup2", "fcntl", "fork", "kill", "open", "pipe", "posix_spawn",
+            "posix_spawn_file_actions_adddup2", "posix_spawn_file_actions_init",
+            "posix_spawnattr_init", "posix_spawnattr_setflags", "read", "waitpid", "write",
+        ]
+        macos: Link { c_sources: ["info.c"] }
+    }
+}

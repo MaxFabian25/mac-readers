@@ -1,0 +1,144 @@
+/// A reader's only listener: a Unix socket in a folder that only the Mac user can open.
+/// Other accounts on the Mac cannot connect. Any process that runs as the same user can.
+namespace service
+
+pub extern service Sockets {
+    fn user() -> u32 = "geteuid"
+    fn mkdir(path: std.ffi.CStr, mode: u16) -> i32 fails { std.os.Errno } = "mkdir"
+    fn look(path: std.ffi.CStr, @ptr mut entry: [u8]) -> i32 fails { std.os.Errno } = "lstat"
+    fn chmod(path: std.ffi.CStr, mode: u16) -> i32 fails { std.os.Errno } = "chmod"
+    fn remove(path: std.ffi.CStr) -> i32 fails { std.os.Errno } = "unlink"
+    fn access_list(path: std.ffi.CStr, kind: u32) -> Option<std.ffi.Ptr<u8>> = "acl_get_link_np"
+    fn end_access_list(list: std.ffi.Ptr<u8>) -> i32 = "acl_free"
+    fn last_error() -> std.ffi.Ptr<u8> = "__error"
+    fn copy(@ptr mut to: [u8], from: std.ffi.Ptr<u8>, len: u64) -> std.ffi.Ptr<u8> = "memcpy"
+    fn describe(code: i32) -> std.ffi.Ptr<u8> = "strerror"
+    fn socket(domain: i32, kind: i32, protocol: i32) -> i32 fails { std.os.Errno } = "socket"
+    fn bind(fd: i32, @ptr address: [u8], len: u32) -> i32 fails { std.os.Errno } = "bind"
+    fn listen(fd: i32, waiting: i32) -> i32 fails { std.os.Errno } = "listen"
+    fn connect(fd: i32, @ptr address: [u8], len: u32) -> i32 fails { std.os.Errno } = "connect"
+    fn close(fd: i32) -> i32 = "close"
+    fn control(fd: i32, what: i32, ...value: i32) -> i32 fails { std.os.Errno } = "fcntl"
+}
+
+priv const EPERM: i32 = 1
+priv const ENOENT: i32 = 2
+priv const EEXIST: i32 = 17
+priv const ECONNREFUSED: i32 = 61
+
+/// What macOS calls the error `code`, such as `Permission denied (os error 13)`.
+pub fn error_text(code: i32) -> str needs { Mac, Sockets } {
+    let text: [u8; 256] = [0; 256]
+    let _ = Mac.copy_text(mut text, Sockets.describe(code), 256)
+    "${text_before_zero(text)} (os error $code)"
+}
+
+priv fn cannot(action: str, path: str, code: i32) -> Stop needs { Mac, Sockets } { Stop { reason: "cannot $action $path: ${error_text(code)}" } }
+
+/// `path` up to its last part.
+priv fn above(path: str) -> str { path[0..path.rfind("/") ?? 0].clone() }
+
+priv fn number(bytes: [u8], at: u64, len: u64) -> u32 {
+    let number: u32 = 0
+    for i in 0..len { number = number | (bytes[at + i].to_u32() << (i.to_u32() * 8)) }
+    number
+}
+
+/// What is at a path itself, without following a link.
+@derive(Copy) priv struct Entry { mode: u32, owner: u32 }
+priv const KIND: u32 = 0o170000
+priv const FOLDER: u32 = 0o040000
+priv const SOCKET: u32 = 0o140000
+
+priv fn entry(path: str) -> Option<Entry> needs { Mac, Sockets, std.mem.Arena } fails { Stop } {
+    // `struct stat` on Apple silicon has the mode at 4 and the owner at 16.
+    let stat: [u8; 144] = [0; 144]
+    try { let _ = Sockets.look(c_text(path)?, mut stat)? } catch {
+        std.os.Errno { code } => { if code == ENOENT { return .None }; fail cannot("inspect", path, code) }
+        _ => ?
+    }
+    .Some(Entry { mode: number(stat, 4, 2), owner: number(stat, 16, 4) })
+}
+
+/// Creates `folder` when it is missing. Another process may do the same at once.
+priv fn make(folder: str, mode: u16) needs { Mac, Sockets, std.mem.Arena } fails { Stop } {
+    try { let _ = Sockets.mkdir(c_text(folder)?, mode)? } catch {
+        std.os.Errno { code } => if code != EEXIST { fail cannot("create", folder, code) }
+        _ => ?
+    }
+}
+
+/// Whether `folder` carries an access control list, which its mode cannot show.
+priv fn has_access_list(folder: str) -> bool needs { Mac, Sockets, std.mem.Arena } fails { Stop } {
+    // `ACL_TYPE_EXTENDED`.
+    if Sockets.access_list(c_text(folder)?, 256) is .Some(list) { let _ = Sockets.end_access_list(list); return true }
+    let error: [u8; 4] = [0; 4]
+    let _ = Sockets.copy(mut error, Sockets.last_error(), 4)
+    let code = number(error, 0, 4).to_i32()
+    if code != ENOENT { fail cannot("read the access control list of", folder, code) }
+    false
+}
+
+/// Makes `folder` with mode `0700` when it is missing. `user` must own it, and nobody else may open it.
+pub fn make_private(folder: str, user: u32) needs { Mac, Sockets, std.mem.Arena } fails { Stop } {
+    let parent = above(folder)
+    if entry(parent)? is .None { make(parent, 0o777)? }
+    make(folder, 0o700)?
+    let .Some(found) = entry(folder)? else { fail cannot("inspect", folder, ENOENT) }
+    if (found.mode & KIND) != FOLDER { fail Stop { reason: "$folder is not a folder" } }
+    if found.owner != user { fail Stop { reason: "$folder belongs to user ${found.owner}, not to this user ($user)" } }
+    if (found.mode & 0o077) != 0 { fail Stop { reason: "$folder has mode ${octal(found.mode & 0o7777)}, so other users could open it; it must be 0700" } }
+    if has_access_list(folder)? { fail Stop { reason: "$folder has an access control list, which may let other users open it; remove it with chmod -N" } }
+}
+
+priv fn octal(mode: u32) -> str { "${mode >> 9 & 7}${mode >> 6 & 7}${mode >> 3 & 7}${mode & 7}" }
+
+/// `struct sockaddr_un`: its length, `AF_UNIX` and the path.
+priv fn address(path: str) -> [u8; 106] fails { Stop } {
+    if path.len() > 103 { fail Stop { reason: "cannot listen on $path: the path is longer than the 103 bytes that macOS allows" } }
+    let to: [u8; 106] = [0; 106]
+    to[0] = 106
+    to[1] = 1
+    for i in 0..path.len() { to[i + 2] = path.byte(i) }
+    to
+}
+
+/// Removes a socket left by a reader that exited without cleaning up. One that still
+/// accepts connections belongs to a running reader and stays.
+priv fn remove_stale(path: str) needs { Mac, Sockets, std.mem.Arena } fails { Stop } {
+    let .Some(found) = entry(path)? else { return }
+    if (found.mode & KIND) != SOCKET { fail Stop { reason: "$path exists and is not a socket" } }
+    let to = address(path)?
+    let fd = new_socket(path)?
+    defer { let _ = Sockets.close(fd) }
+    let code = try { let _ = Sockets.connect(fd, to, 106)?; 0 } catch { std.os.Errno { code } => code }
+    if code == 0 { fail Stop { reason: "another process already listens on $path" } }
+    if code != ECONNREFUSED { fail cannot("check the old socket", path, code) }
+    try { let _ = Sockets.remove(c_text(path)?)? } catch { std.os.Errno { code } => fail cannot("remove the stale socket", path, code), _ => ? }
+}
+
+/// A Unix socket that closes in every program that this one starts.
+priv fn new_socket(path: str) -> i32 needs { Mac, Sockets } fails { Stop } {
+    try {
+        let fd = Sockets.socket(1, 1, 0)?
+        // `F_SETFD` and `FD_CLOEXEC`.
+        let _ = Sockets.control(fd, 2, 1)?
+        fd
+    } catch { std.os.Errno { code } => fail cannot("open a socket for", path, code) }
+}
+
+/// Listens on `folder/name.sock`, which only this user can open, and gives the listener.
+///
+/// It refuses, without touching the socket's path, when the folder is a link, belongs to
+/// another user or lets other users in through its mode or an access control list, when
+/// the path holds something other than a socket, and when another process listens on it.
+pub fn listen(folder: str, path: str, user: u32) -> i32 needs { Mac, Sockets, std.mem.Arena } fails { Stop } {
+    make_private(folder, user)?
+    remove_stale(path)?
+    let to = address(path)?
+    let fd = new_socket(path)?
+    try { let _ = Sockets.bind(fd, to, 106)? } catch { std.os.Errno { code } => fail cannot("listen on", path, code) }
+    try { let _ = Sockets.chmod(c_text(path)?, 0o600)? } catch { std.os.Errno { code } => fail cannot("restrict", path, code), _ => ? }
+    try { let _ = Sockets.listen(fd, 128)? } catch { std.os.Errno { code } => fail cannot("listen on", path, code) }
+    fd
+}

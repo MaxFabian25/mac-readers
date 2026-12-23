@@ -1,0 +1,122 @@
+/// Timestamps in query strings and replies: RFC 3339 with an offset in, and UTC with
+/// milliseconds out. The standard library's timestamps end in the year 2262, and
+/// Reminders and Calendar can hold later ones.
+namespace service
+
+/// A moment as seconds and nanoseconds since 1970, in the years 0 to 9999.
+@derive(Eq, Ord, Show, Copy)
+pub struct Instant { priv seconds: i64, priv nano: u32 }
+
+priv const DAY: i64 = 86_400
+/// The first second of the year 0, and of the year 10000.
+priv const FIRST: i64 = -62_167_219_200
+priv const END: i64 = 253_402_300_800
+
+priv fn instant(seconds: i64, nano: u32) -> Option<Instant> {
+    if seconds < FIRST || seconds >= END { .None } else { .Some(Instant { seconds, nano }) }
+}
+
+/// The moment `unix` seconds after 1970, or nothing for one that no reply can write.
+pub fn Instant.from_unix(unix: f64) -> Option<Instant> {
+    if !(unix >= FIRST.to_f64() && unix < END.to_f64()) { return .None }
+    let whole = std.f64.floor(unix)
+    let nano = std.f64.round((unix - whole) * 1_000_000_000.0).to_u32()
+    if nano == 1_000_000_000 { instant(whole.to_i64() + 1, 0) } else { instant(whole.to_i64(), nano) }
+}
+
+pub fn Instant.unix(at: Instant) -> f64 { at.seconds.to_f64() + at.nano.to_f64() / 1_000_000_000.0 }
+
+/// `at` moved by whole seconds, or nothing beyond the years it can hold.
+pub fn Instant.moved(at: Instant, seconds: i64) -> Option<Instant> { instant(at.seconds + seconds, at.nano) }
+
+/// Whether more than `days` lie between `from` and the later `to`.
+pub fn Instant.longer_than(from: Instant, to: Instant, days: i64) -> bool {
+    let seconds = to.seconds - from.seconds
+    seconds > days * DAY || (seconds == days * DAY && to.nano > from.nano)
+}
+
+/// The day at `at` where clocks are `offset` seconds ahead of UTC, such as `2026-12-10`.
+pub fn Instant.day(at: Instant, offset: i64) -> Option<str> {
+    let .Some(there) = at.moved(offset) else { return .None }
+    .Some(std.time.format_date(std.time.civil_from_days(days_of(there.seconds))))
+}
+
+/// `at` in UTC with milliseconds, such as `2026-12-10T09:30:00.000Z`.
+pub fn Instant.iso(at: Instant) -> str {
+    let days = days_of(at.seconds)
+    let second = at.seconds - days * DAY
+    let text = std.time.format_date(std.time.civil_from_days(days))
+    text.push("T${two(second / 3600)}:${two(second / 60 % 60)}:${two(second % 60)}.")
+    let millis = at.nano / 1_000_000
+    if millis < 100 { text.push("0") }
+    text.push(two(millis.to_i64()))
+    text.push("Z")
+    text
+}
+
+priv fn days_of(seconds: i64) -> i64 {
+    let days = seconds / DAY
+    if seconds % DAY < 0 { days - 1 } else { days }
+}
+
+/// `number` with at least two digits.
+priv fn two(number: i64) -> str { if number < 10 { "0$number" } else { "$number" } }
+
+/// The number that the `len` digits at `at` spell.
+priv fn digits(text: [u8], at: u64, len: u64) -> Option<i64> {
+    if at + len > text.len() { return .None }
+    let number: i64 = 0
+    for i in at..at + len {
+        if !std.text.is_ascii_digit(text[i]) { return .None }
+        number = number * 10 + (text[i] - 48).to_i64()
+    }
+    .Some(number)
+}
+
+priv fn holds(text: [u8], at: u64, byte: u8) -> bool { at < text.len() && text[at] == byte }
+
+/// The day that `text` begins with, in days since 1970.
+priv fn day_in(text: [u8]) -> Option<i64> {
+    let year = digits(text, 0, 4)?
+    let month = std.time.Month.check(digits(text, 5, 2)?.to_u8())?
+    let day = std.time.Day.check(digits(text, 8, 2)?.to_u8())?
+    if !holds(text, 4, 45) || !holds(text, 7, 45) { return .None }
+    let date = try { std.time.date(year.to_i32(), month, day)? } catch { std.Malformed { .. } => return .None }
+    .Some(std.time.days_from_civil(date))
+}
+
+/// How many seconds the offset at `at` is ahead of UTC. The text ends with it.
+priv fn offset_in(text: [u8], at: u64) -> Option<i64> {
+    if at + 1 == text.len() && (text[at] == 90 || text[at] == 122) { return .Some(0) }
+    if at + 6 != text.len() || !holds(text, at + 3, 58) { return .None }
+    let hours = digits(text, at + 1, 2)?
+    let minutes = digits(text, at + 4, 2)?
+    if hours > 23 || minutes > 59 { return .None }
+    let ahead = hours * 3600 + minutes * 60
+    if text[at] == 43 { .Some(ahead) } else if text[at] == 45 { .Some(-ahead) } else { .None }
+}
+
+/// Reads an RFC 3339 timestamp with an offset, such as `2026-12-10T09:30:00+01:00`.
+pub fn Instant.parse(text: str) -> Option<Instant> {
+    let bytes: [u8] = text
+    let days = day_in(bytes)?
+    if !(holds(bytes, 10, 84) || holds(bytes, 10, 116) || holds(bytes, 10, 32)) { return .None }
+    let hour = digits(bytes, 11, 2)?
+    let minute = digits(bytes, 14, 2)?
+    let second = digits(bytes, 17, 2)?
+    if !holds(bytes, 13, 58) || !holds(bytes, 16, 58) || hour > 23 || minute > 59 || second > 59 { return .None }
+    let at: u64 = 19
+    let nano: u32 = 0
+    if holds(bytes, at, 46) {
+        let unit: u32 = 100_000_000
+        at = 20
+        while at < bytes.len() && std.text.is_ascii_digit(bytes[at]) {
+            nano = nano + (bytes[at] - 48).to_u32() * unit
+            unit = unit / 10
+            at = at + 1
+        }
+        if at == 20 { return .None }
+    }
+    let ahead = offset_in(bytes, at)?
+    instant(days * DAY + hour * 3600 + minute * 60 + second - ahead, nano)
+}

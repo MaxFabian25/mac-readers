@@ -3,6 +3,7 @@
 // permission.
 import { Console, Effect, FileSystem, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { buildProgram } from "./blood.ts";
 import { Launchd } from "./launchd.ts";
 import { Protection } from "./protection.ts";
 import { ENGINE, Home, labelOf, pathsIn, READERS } from "./readers.ts";
@@ -30,15 +31,12 @@ const run = Effect.fnUntraced(function* (
   program: string,
   args: ReadonlyArray<string>,
   missing: string,
-  env: Record<string, string> = {},
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const code = yield* spawner
     .exitCode(
       ChildProcess.make(program, args, {
         cwd: ROOT,
-        env,
-        extendEnv: true,
         stdout: "inherit",
         stderr: "inherit",
       }),
@@ -77,7 +75,7 @@ const signing = (reader: Reader) => [
   "--options",
   "runtime",
   ...(reader === "calendar" || reader === "contacts"
-    ? ["--entitlements", `${ROOT}/crates/${reader}/Entitlements.plist`]
+    ? ["--entitlements", `${ROOT}/blood/${reader}/Entitlements.plist`]
     : []),
 ];
 
@@ -145,23 +143,22 @@ const buildReader = Effect.fnUntraced(function* (
   identity: string,
 ) {
   const name = `mac-readers-${reader}`;
-  yield* run(
-    "cargo",
-    ["build", "--locked", "--release", "-p", name],
-    "Rust is missing. Install it from https://rustup.rs and run this again.",
+  yield* buildProgram(
+    reader,
+    `${BUILT}/${name}`,
     // It starts this engine and no other.
-    reader === "messages"
-      ? { MAC_READERS_ENGINE_CODE: yield* buildEngine(identity) }
-      : {},
+    reader === "messages" ? yield* buildEngine(identity) : undefined,
+  ).pipe(
+    Effect.catchTag("BloodFailed", ({ message }) =>
+      failed(`${message}. Nothing was installed.`),
+    ),
   );
-  const fs = yield* FileSystem.FileSystem;
-  yield* fs.copyFile(`${ROOT}/target/release/${name}`, `${BUILT}/${name}`);
   yield* sign(name, labelOf(reader), identity, signing(reader));
 });
 
 const source = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  if (!(yield* fs.exists(`${ROOT}/Cargo.toml`))) {
+  if (!(yield* fs.exists(`${ROOT}/blood/workspace.blood`))) {
     return yield* failed(
       'Installing needs the source. In the folder you downloaded, run "bun run mac-readers install".',
     );
@@ -208,9 +205,6 @@ export const build = Effect.fn("build")(function* (
   const fs = yield* FileSystem.FileSystem;
   yield* fs.makeDirectory(BUILT, { recursive: true });
   for (const reader of readers) {
-    // One at a time, because Cargo would otherwise share settings between
-    // them. Then adding a reader would change the others, and macOS would
-    // forget their permissions.
     yield* buildReader(reader, identity);
   }
   yield* compile(`${BUILT}/mac-readers`);

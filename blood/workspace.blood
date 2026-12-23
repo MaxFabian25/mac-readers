@@ -1,1 +1,1 @@
-Workspace { members: ["apple", "service", "calendar", "reminders", "contacts"] }
+Workspace { members: ["apple", "service", "calendar", "reminders", "contacts", "messages", "rehearsal"] }

@@ -1,0 +1,32 @@
+namespace calendar
+
+/// Events from the accounts on this Mac.
+layer ThisMac: Source needs { EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } {
+    fn access() -> service.Access { calendar.access() }
+    fn calendars() -> Vec<Calendar> fails { apple.Nothing } { read_calendars()? }
+    fn events(from: f64, to: f64) -> Vec<RawEvent> fails { apple.Nothing } { read_events(from, to)? }
+}
+
+layer SystemZone: MacZone needs { apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } {
+    fn offset(unix: f64) -> i64 { objc.with_autorelease_pool({ => apple.mac_offset(unix) }) }
+}
+
+priv fn run() needs { Source, MacZone, EventKit, service.Clients, service.LogFile, service.Mac, service.Sockets, objc.ObjcArc, objc.BlockRuntime, std.mem.Arena } fails { service.Stop } {
+    let listener = service.start(READER)?
+    let store = EventKit.new_store(EventKit.store_class())
+    defer objc.release(move store)
+    request_access(store)
+    service.serve(listener, READER, routes()) { request => route(request) }?
+}
+
+pub fn main() -> u8 {
+    provide {
+        ThisMac, SystemZone, EventKit, apple.Foundation
+        service.Clients, service.LogFile, service.Mac, service.Sockets
+        objc.Runtime, objc.DarwinAutoreleasePool, objc.TryRuntime, objc.ArcRuntime, objc.DarwinArc, objc.BlockSys, objc.DarwinBlockRuntime
+        std.mem.Arena
+    } {
+        try { run()? } catch { service.Stop { reason } => service.log(READER, "will not start: $reason") }
+        1
+    }
+}

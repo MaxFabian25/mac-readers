@@ -1,0 +1,63 @@
+/// The replies of the readers, and what every reader checks before it looks at a path.
+namespace service
+
+/// The version of every JSON reply. Raise it when a field changes meaning.
+pub const API_VERSION: u32 = 1
+
+/// An HTTP status and a JSON body.
+@derive(Eq, Show)
+pub struct Reply { pub status: u16, pub body: str }
+
+@derive(std.Json)
+priv struct Health { version: u32, reader: str, access: str }
+
+@derive(std.Json)
+priv struct Failure { version: u32, error: str, detail: str, @std.Json(omit_empty: true) access: Option<str> }
+
+pub fn Reply.ok<T: std.Json>(value: T) -> Reply { Reply { status: 200, body: std.json.encode(value) } }
+
+/// The reply to `GET /v1/health`.
+pub fn Reply.health(reader: str, access: Access) -> Reply { Reply.ok(Health { version: API_VERSION, reader: reader.clone(), access: access.word() }) }
+
+/// A refusal.
+pub fn Reply.failure(status: u16, error: str, detail: str) -> Reply {
+    Reply { status, body: std.json.encode(Failure { version: API_VERSION, error: error.clone(), detail: detail.clone(), access: .None }) }
+}
+
+/// The reply when macOS or its data gave no answer that can be trusted.
+pub fn Reply.nothing_read() -> Reply { Reply.failure(500, "internal", "reading failed inside the reader; nothing was read") }
+
+/// The reply of a reader that macOS does not let read `app`.
+pub fn Reply.no_access(app: str, access: Access) -> Reply {
+    Reply { status: 403, body: std.json.encode(Failure { version: API_VERSION, error: "accessNotGranted", detail: "macOS does not let this reader read $app", access: .Some(access.word()) }) }
+}
+
+/// The reply to a path that is none of `routes`.
+pub fn Reply.unknown_route(routes: Vec<str>) -> Reply {
+    Reply.failure(404, "notFound", "the routes are ${std.text.join(routes, ", ")}")
+}
+
+/// Whether `host` names this machine's loopback interface. A browser cannot open a Unix
+/// socket, so this matters only if someone bridges the socket to a TCP port: then a web
+/// page that rebinds its own name to 127.0.0.1 is refused.
+priv fn is_loopback(host: str) -> bool {
+    let at = host.rfind(":") ?? host.len()
+    for i in at + 1..host.len() { if !std.text.is_ascii_digit(host.byte(i)) { return false } }
+    let name: str = host[0..at]
+    name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost")
+}
+
+/// What a client asked for. `url` is the path with its query.
+@derive(Eq, Show)
+pub struct Request { pub method: str, pub host: Option<str>, pub url: str }
+
+/// Refuses a request whose `Host` is not loopback, or whose method is not `GET`.
+pub fn Request.refusal(request: Request) -> Option<Reply> {
+    let local = match request.host { .Some(host) => is_loopback(host), .None => false }
+    if !local { return .Some(Reply.failure(403, "forbiddenHost", "the Host header must be 127.0.0.1 or localhost")) }
+    if request.method != "GET" { return .Some(Reply.failure(405, "methodNotAllowed", "${request.method} is not allowed; a reader answers GET only")) }
+    .None
+}
+
+pub fn Request.path(request: Request) -> str { halves(request.url, "?").0 }
+pub fn Request.query(request: Request) -> str { halves(request.url, "?").1 }

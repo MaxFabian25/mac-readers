@@ -9,7 +9,6 @@ pub struct Nothing {}
 @derive(Copy) pub struct NsDate {}
 @derive(Copy) pub struct NsTimeZone {}
 
-
 pub extern service Foundation {
     @objc_class("NSString") fn string_class() -> objc.ObjcClass
     @objc_class("NSDate") fn date_class() -> objc.ObjcClass
@@ -22,7 +21,6 @@ pub extern service Foundation {
     @objc("timeIntervalSince1970") fn unix(date: objc.Id<NsDate>) -> f64
     @objc("resetSystemTimeZone") fn forget_zone(cls: objc.ObjcClass)
     @objc("systemTimeZone") fn system_zone(cls: objc.ObjcClass) -> objc.Id<NsTimeZone>
-    @objc("timeZoneWithName:") fn named_zone(cls: objc.ObjcClass, name: objc.Id<objc.NsString>) -> Option<objc.Id<NsTimeZone>>
     @objc("secondsFromGMTForDate:") fn seconds_ahead(zone: objc.Id<NsTimeZone>, at: objc.Id<NsDate>) -> i64
     @objc("name") fn zone_name(zone: objc.Id<NsTimeZone>) -> Option<objc.Id<objc.NsString>>
 }
@@ -74,4 +72,11 @@ pub fn seconds_ahead(zone: objc.Id<NsTimeZone>, unix: f64) -> i64 needs { Founda
     let at = date_at(unix)
     defer objc.end_autoreleased(move at)
     Foundation.seconds_ahead(zone, at)
+}
+
+/// How many seconds this Mac's clocks are ahead of UTC at `unix`.
+pub fn mac_offset(unix: f64) -> i64 needs { Foundation, objc.AutoreleasePool } {
+    let zone = mac_zone()
+    defer objc.end_autoreleased(move zone)
+    seconds_ahead(zone, unix)
 }

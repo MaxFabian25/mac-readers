@@ -92,7 +92,7 @@ pub fn due_of(parts: objc.Id<Components>, mac_zone: objc.Id<apple.NsTimeZone>) -
     EventKit.set_zone(calendar, mac_zone)
     let .Some(date) = EventKit.date(calendar, copy) else { return .None }
     defer objc.end_autoreleased(move date)
-    let day: Option<Day> = if all_day { .Some(Day { year: EventKit.year(parts), month: EventKit.month(parts), day: EventKit.day(parts) }) } else { .None }
+    let day: Option<str> = if all_day { .Some(written_day(EventKit.year(parts), EventKit.month(parts), EventKit.day(parts))?) } else { .None }
     .Some(RawDue { unix: apple.Foundation.unix(date), day })
 }
 
@@ -150,9 +150,6 @@ priv fn deliver(found: Option<objc.Id<Reminders>>, answer: apple.Answer, store: 
     answer.give()
     EventKit.release_store(store)
 }
-
-/// How a fetch ended.
-pub enum Fetched { Done { reminders: Vec<RawReminder> }, Failed, TimedOut }
 
 /// Fetches the open reminders due from `from` to `to`, in seconds since 1970, and waits
 /// at most `nanoseconds`. A fetch that takes longer is cancelled.

@@ -50,6 +50,21 @@ pub fn framework_rules(home: str) -> str {
     "$FRAMEWORKS(allow file-write*$writable)\n"
 }
 
+/// The rules for reading one SQLite database at `path`. They name what is open, and the
+/// rest is closed.
+///
+/// SQLite looks at each folder on the way to the database, and whether an unfinished
+/// change lies beside it. It shares its lock table, the -shm file, with Messages.
+pub fn database_rules(path: str) -> str {
+    let above = filter("literal", "/")
+    for i in 1..path.len() { if path.byte(i) == 47 { above.push(filter("literal", path[0..i])) } }
+    let database = filter("literal", path)
+    let journal = filter("literal", "$path-journal")
+    let wal = filter("literal", "$path-wal")
+    let shm = filter("literal", "$path-shm")
+    "(version 1)\n(deny default)\n(allow file-read-metadata$above$journal)\n(allow file-read*$database$wal$shm)\n(allow file-write-data$shm)\n"
+}
+
 /// `text` for a call of macOS, which ends a text at its first zero byte.
 pub fn c_text(text: str) -> std.ffi.CStr needs { std.mem.Arena } fails { Stop } {
     try { std.ffi.CStr.from_str(text)? } catch { std.Malformed { .. } => fail Stop { reason: "a path or a sandbox rule holds a zero byte" } }
@@ -72,12 +87,17 @@ pub fn enter(rules: str) needs { Mac, std.mem.Arena } fails { Stop } {
     fail Stop { reason: "macOS refused the sandbox: ${text_before_zero(reason)}" }
 }
 
+/// `path` without links, or nothing when it does not exist.
+pub fn real_path(path: str) -> Option<str> needs { Mac, std.mem.Arena } fails { Stop } {
+    let real: [u8; 1024] = [0; 1024]
+    if Mac.real_path(c_text(path)?, mut real) is .None { .None } else { .Some(text_before_zero(real)) }
+}
+
 /// The real path of the home folder.
 pub fn home() -> str needs { Mac, std.mem.Arena } fails { Stop } {
     let named: [u8; 1024] = [0; 1024]
-    let real: [u8; 1024] = [0; 1024]
-    let .Some(setting) = Mac.setting(c"HOME") else { fail Stop { reason: "cannot find the home folder" } }
-    if Mac.copy_text(mut named, setting, 1024) >= 1024 { fail Stop { reason: "cannot find the home folder" } }
-    if Mac.real_path(c_text(text_before_zero(named))?, mut real) is .None { fail Stop { reason: "cannot find the home folder" } }
-    text_before_zero(real)
+    if Mac.setting(c"HOME") is .Some(setting) {
+        if Mac.copy_text(mut named, setting, 1024) < 1024 { if real_path(text_before_zero(named))? is .Some(home) { return home } }
+    }
+    fail Stop { reason: "cannot find the home folder" }
 }
