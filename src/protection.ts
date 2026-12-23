@@ -70,7 +70,7 @@ const about = (
   names: ReadonlyArray<string>,
 ): ReadonlyArray<Question> => names.map((name) => [operation, kind, name]);
 
-/** What the engine needs, which crates/messages/src/engine.rs opens. */
+/** What the engine needs, which blood/messages/engine.blood opens. */
 const open = (home: string, engine: string): ReadonlyArray<Question> => {
   const database = `${home}/${DATABASE}`;
   return [

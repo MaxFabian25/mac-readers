@@ -1,5 +1,5 @@
 // The replies of the Messages reader, in the form that every reader answers in.
-// The Rust readers build theirs in crates/service/src/http.rs.
+// The other readers build theirs in blood/service/reply.blood.
 
 /** Version of every JSON reply; bump it when a field changes meaning. */
 export const API_VERSION = 1;

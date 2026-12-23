@@ -195,22 +195,77 @@ describe("Calendar", () => {
   // at one o'clock.
   test("names the first and last day of an all-day event in every zone", async () => {
     for (const [zone, start, next, first, last] of [
-      ["Europe/Paris", "2026-12-10T00:00+01:00", "2026-12-11T00:00+01:00", "2026-12-10", "2026-12-10"],
-      ["Europe/Paris", "2026-12-10T00:00+01:00", "2026-12-13T00:00+01:00", "2026-12-10", "2026-12-12"],
-      ["Europe/Paris", "2026-03-29T00:00+01:00", "2026-03-30T00:00+02:00", "2026-03-29", "2026-03-29"],
-      ["Europe/Paris", "2026-10-25T00:00+02:00", "2026-10-26T00:00+01:00", "2026-10-25", "2026-10-25"],
-      ["Pacific/Pago_Pago", "2026-12-10T00:00-11:00", "2026-12-11T00:00-11:00", "2026-12-10", "2026-12-10"],
-      ["Pacific/Kiritimati", "2026-12-10T00:00+14:00", "2026-12-11T00:00+14:00", "2026-12-10", "2026-12-10"],
-      ["Africa/Cairo", "2026-04-23T00:00+02:00", "2026-04-24T01:00+03:00", "2026-04-23", "2026-04-23"],
-      ["Africa/Cairo", "2026-04-24T01:00+03:00", "2026-04-25T00:00+03:00", "2026-04-24", "2026-04-24"],
+      [
+        "Europe/Paris",
+        "2026-12-10T00:00+01:00",
+        "2026-12-11T00:00+01:00",
+        "2026-12-10",
+        "2026-12-10",
+      ],
+      [
+        "Europe/Paris",
+        "2026-12-10T00:00+01:00",
+        "2026-12-13T00:00+01:00",
+        "2026-12-10",
+        "2026-12-12",
+      ],
+      [
+        "Europe/Paris",
+        "2026-03-29T00:00+01:00",
+        "2026-03-30T00:00+02:00",
+        "2026-03-29",
+        "2026-03-29",
+      ],
+      [
+        "Europe/Paris",
+        "2026-10-25T00:00+02:00",
+        "2026-10-26T00:00+01:00",
+        "2026-10-25",
+        "2026-10-25",
+      ],
+      [
+        "Pacific/Pago_Pago",
+        "2026-12-10T00:00-11:00",
+        "2026-12-11T00:00-11:00",
+        "2026-12-10",
+        "2026-12-10",
+      ],
+      [
+        "Pacific/Kiritimati",
+        "2026-12-10T00:00+14:00",
+        "2026-12-11T00:00+14:00",
+        "2026-12-10",
+        "2026-12-10",
+      ],
+      [
+        "Africa/Cairo",
+        "2026-04-23T00:00+02:00",
+        "2026-04-24T01:00+03:00",
+        "2026-04-23",
+        "2026-04-23",
+      ],
+      [
+        "Africa/Cairo",
+        "2026-04-24T01:00+03:00",
+        "2026-04-25T00:00+03:00",
+        "2026-04-24",
+        "2026-04-24",
+      ],
     ] as const) {
       // EventKit ends the event at the next midnight or a second before it.
       for (const early of [0, 1]) {
         const one = await served(
-          event({ allDay: true, start: seconds(start), end: seconds(next) - early }),
+          event({
+            allDay: true,
+            start: seconds(start),
+            end: seconds(next) - early,
+          }),
           { zone },
         );
-        expect([one.start, one.end, one.allDay, one.timeZone], `${zone} ${next}`).toEqual([first, last, true, null]);
+        expect(
+          [one.start, one.end, one.allDay, one.timeZone],
+          `${zone} ${next}`,
+        ).toEqual([first, last, true, null]);
       }
     }
     const midnight = seconds("2026-12-10T00:00:00+01:00");
@@ -228,7 +283,9 @@ describe("Calendar", () => {
 
   test("tells status, free time and a blank place apart", async () => {
     expect(
-      await served(event({ status: "tentative", free: true, location: " \u00a0" })),
+      await served(
+        event({ status: "tentative", free: true, location: " \u00a0" }),
+      ),
     ).toMatchObject({ status: "tentative", busy: false, location: null });
     expect(await served(event({ status: "unset" }))).toMatchObject({
       status: "confirmed",
@@ -256,9 +313,18 @@ describe("Calendar", () => {
       [`to=${day}`, "query parameter `from` is required"],
       [`from=${day}&to=${day}`, "`from` must be before `to`"],
       [`from=2026-12-11T00:00:00Z&to=${day}`, "`from` must be before `to`"],
-      ["from=2026-12-01T00:00:00Z&to=2027-02-01T00:00:01Z", "the window is longer than 62 days"],
-      [`from=${day}&from=${day}`, "query parameter `from` appears more than once"],
-      [`from=${day}&to=2026-12-11T00:00:00Z&calendar=x`, "unknown query parameter `calendar`; only `from` and `to` are accepted"],
+      [
+        "from=2026-12-01T00:00:00Z&to=2027-02-01T00:00:01Z",
+        "the window is longer than 62 days",
+      ],
+      [
+        `from=${day}&from=${day}`,
+        "query parameter `from` appears more than once",
+      ],
+      [
+        `from=${day}&to=2026-12-11T00:00:00Z&calendar=x`,
+        "unknown query parameter `calendar`; only `from` and `to` are accepted",
+      ],
     ] as const) {
       const { status, body } = await calendar.get(`/v1/events?${query}`);
       expect([status, body.error, body.detail], query).toEqual([
@@ -418,7 +484,10 @@ describe("Reminders", () => {
       "to=2026-12-17T00:00:00Z&list=x",
       "to=2026-12-17T00:00:00Z&to=2026-12-18T00:00:00Z",
     ]) {
-      expect((await reminders.get(`/v1/reminders?${query}`)).status, query).toBe(400);
+      expect(
+        (await reminders.get(`/v1/reminders?${query}`)).status,
+        query,
+      ).toBe(400);
     }
     expect(reminders.asked()).toEqual([]);
   });
@@ -440,9 +509,15 @@ describe("Contacts", () => {
     contacts.hold({
       contacts: [
         { handle: "+12025550101", names: [person("Made-up", "Person")] },
-        { handle: "someone@example.invalid", names: [person(" Only ", "", "Ignored Org")] },
+        {
+          handle: "someone@example.invalid",
+          names: [person(" Only ", "", "Ignored Org")],
+        },
         { handle: "+12025550102", names: [person("", "", "Made-up Org")] },
-        { handle: "+12025550103", names: [person("First", "Match"), person("Second", "Match")] },
+        {
+          handle: "+12025550103",
+          names: [person("First", "Match"), person("Second", "Match")],
+        },
         { handle: "+12025550104", names: [person("", "")] },
       ],
     });
@@ -462,13 +537,19 @@ describe("Contacts", () => {
     expect(await nameOf(person("", "", "Org"))).toBe("Org");
     expect(await nameOf(person("A", "B"), person("C", "D"))).toBe(null);
     expect(
-      await nameOf(person("A", "B"), person(" A", "B\u00a0", "Org"), person("", "")),
+      await nameOf(
+        person("A", "B"),
+        person(" A", "B\u00a0", "Org"),
+        person("", ""),
+      ),
     ).toBe("A B");
   });
 
   test("still answer when the user shared only some of them", async () => {
     contacts.hold({ access: "limited" });
-    expect((await contacts.get("/v1/names?handle=%2B12025550101")).status).toBe(200);
+    expect((await contacts.get("/v1/names?handle=%2B12025550101")).status).toBe(
+      200,
+    );
   });
 
   test("that fail are an error and not an unknown name", async () => {
@@ -476,7 +557,11 @@ describe("Contacts", () => {
     const { status, body } = await contacts.get(
       "/v1/names?handle=%2B12025550101",
     );
-    expect([status, body.error, body.names]).toEqual([500, "internal", undefined]);
+    expect([status, body.error, body.names]).toEqual([
+      500,
+      "internal",
+      undefined,
+    ]);
   });
 
   test("are asked for nobody's number to see whether they answer", async () => {

@@ -1,7 +1,6 @@
 // Builds the readers in blood/ with a pinned Blood compiler. The first build
 // downloads it to target/, checks its checksum and leaves it there.
 // `bun --no-env-file src/blood.ts check calendar` runs it by hand.
-import { release } from "node:os";
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Effect, FileSystem, Schema, Stdio } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -101,8 +100,6 @@ export const buildProgram = Effect.fn("buildProgram")(function* (
   to: string,
   code?: string,
 ) {
-  const reason = unsupported(process.arch, release());
-  if (reason !== undefined) return yield* failed(reason);
   const fs = yield* FileSystem.FileSystem;
   // In a copy, and from an empty store: Blood orders what it builds by what its
   // store holds, so only an empty one gives the same bytes every time.

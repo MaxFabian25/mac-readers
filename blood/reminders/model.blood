@@ -48,8 +48,8 @@ pub fn written_day(year: i64, month: i64, day: i64) -> Option<str> {
 priv struct Kept { at: Option<service.Instant>, raw: RawReminder }
 
 /// Whether the window holds something due at `at`. Without bounds it holds everything.
-priv fn holds(window: service.Window, at: Option<service.Instant>) -> bool {
-    let .Some(at) = at else { return window.from is .None && window.to is .None }
+priv fn holds(window: service.Window, due: Option<service.Instant>) -> bool {
+    let .Some(at) = due else { return window.from is .None && window.to is .None }
     let started = match window.from { .Some(from) => from <= at, .None => true }
     let open = match window.to { .Some(to) => at < to, .None => true }
     started && open

@@ -18,7 +18,7 @@ pub fn trimmed(text: str) -> str {
 }
 
 /// `text`, or nothing when it is missing or holds only white space.
-pub fn unless_blank(move text: Option<str>) -> Option<str> {
-    let .Some(text) = text else { return .None }
+pub fn unless_blank(move given: Option<str>) -> Option<str> {
+    let .Some(text) = given else { return .None }
     if trimmed(text).is_empty() { .None } else { .Some(text) }
 }

@@ -38,9 +38,9 @@ layer NamedZone: calendar.MacZone needs { Zones, apple.Foundation, objc.Autorele
 pub fn zone(name: str) -> objc.Id<apple.NsTimeZone> needs { Zones, apple.Foundation, objc.AutoreleasePool } {
     provide { std.mem.Arena } {
         let text = try { std.ffi.CStr.from_str(name)? } catch { std.Malformed { .. } => c"GMT" }
-        let .Some(name) = apple.Foundation.string(apple.Foundation.string_class(), text) else { return apple.mac_zone() }
-        defer objc.end_autoreleased(move name)
-        let .Some(zone) = Zones.named(Zones.zones(), name) else { return apple.mac_zone() }
+        let .Some(asked) = apple.Foundation.string(apple.Foundation.string_class(), text) else { return apple.mac_zone() }
+        defer objc.end_autoreleased(move asked)
+        let .Some(zone) = Zones.named(Zones.zones(), asked) else { return apple.mac_zone() }
         zone
     }
 }

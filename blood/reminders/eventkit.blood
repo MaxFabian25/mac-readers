@@ -142,8 +142,8 @@ pub fn read_all(answer: apple.Answer) -> Vec<RawReminder> needs { EventKit, appl
 
 /// Runs on a thread of `EventKit`'s, perhaps long after the reader stopped waiting. It
 /// touches nothing but the answer and the store that the block kept for its fetch.
-priv fn deliver(found: Option<objc.Id<Reminders>>, answer: apple.Answer, store: apple.Found) needs { EventKit, apple.Waiting } {
-    match found {
+priv fn deliver(given: Option<objc.Id<Reminders>>, answer: apple.Answer, store: apple.Found) needs { EventKit, apple.Waiting } {
+    match given {
         .Some(found) => EventKit.keep(answer.list(), found)
         .None => ()
     }
@@ -187,9 +187,9 @@ priv fn fetch_in(store: objc.Retained<Store>, from: Option<f64>, to: Option<f64>
 }
 
 priv fn date_or_none(unix: Option<f64>) -> Option<objc.Id<apple.NsDate>> needs { apple.Foundation } {
-    match unix { .None => .None, .Some(unix) => .Some(apple.date_at(unix)) }
+    match unix { .None => .None, .Some(seconds) => .Some(apple.date_at(seconds)) }
 }
 
-priv fn end_date(move date: Option<objc.Id<apple.NsDate>>) needs { objc.AutoreleasePool } {
-    match date { .None => (), .Some(date) => objc.end_autoreleased(move date) }
+priv fn end_date(move given: Option<objc.Id<apple.NsDate>>) needs { objc.AutoreleasePool } {
+    match given { .None => (), .Some(date) => objc.end_autoreleased(move date) }
 }

@@ -1,5 +1,4 @@
 import { spawnSync } from "node:child_process";
-import { READERS } from "../src/readers.ts";
 
 const changes = (base: string) => {
   if (!/^[a-f0-9]{40}$/.test(base)) return [];
@@ -34,22 +33,14 @@ export const affected = (checks: ReadonlyArray<string>) => {
   if (paths.length === 0) return full;
   const code = paths.filter((path) => !/^(?:README|SECURITY)\.md$/.test(path));
   if (code.length === 0) {
-    return ["rust-format", "rust-lint", "format", "types", "lint", "audit"];
+    return ["format", "types", "lint", "audit"];
   }
-  if (
-    code.every((path) =>
-      /^(?:src\/(?:messages\/)?[\w-]+|tests\/[\w-]+\.test)\.ts$/.test(path),
-    )
-  ) {
-    return checks.filter((check) => check !== "rust-test");
-  }
-  const reader = READERS.find((name) =>
-    code.every(
-      (path) =>
-        path.startsWith("crates/" + name + "/") &&
-        /^crates\/\w+\/(?:src|tests)\/\w+\.rs$/.test(path),
+  // A push to main plants the faults too, so an edit in these files alone doesn't
+  // wait for them.
+  const small = code.every((path) =>
+    /^(?:src\/(?:messages\/)?[\w-]+\.ts|tests\/[\w-]+\.test\.ts|blood\/(?:calendar|reminders|contacts|rehearsal)\/\w+\.blood)$/.test(
+      path,
     ),
   );
-  if (!reader) return full;
-  return checks.map((name) => (name === "rust-test" ? reader : name));
+  return small ? checks : full;
 };

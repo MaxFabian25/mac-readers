@@ -65,8 +65,8 @@ pub fn keys_for(handle: Handle) -> [str; 4] {
 }
 
 priv fn text(value: str) -> objc.Id<objc.NsString> needs { apple.Foundation, std.mem.Arena } fails { apple.Nothing } {
-    let value = try { std.ffi.CStr.from_str(value)? } catch { std.Malformed { .. } => fail apple.Nothing {} }
-    let .Some(text) = apple.Foundation.string(apple.Foundation.string_class(), value) else { fail apple.Nothing {} }
+    let c_text = try { std.ffi.CStr.from_str(value)? } catch { std.Malformed { .. } => fail apple.Nothing {} }
+    let .Some(text) = apple.Foundation.string(apple.Foundation.string_class(), c_text) else { fail apple.Nothing {} }
     text
 }
 

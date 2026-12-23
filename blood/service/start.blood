@@ -7,7 +7,7 @@ pub const FOLDER_IN_HOME: str = ".mac-readers"
 /// Shows that this process is in the sandbox, and holds the listener that it opened before.
 /// Only [[start]] makes one. What asks macOS for a permission and what serves takes it, so
 /// neither can come first.
-pub struct Inside { priv listener: i32 }
+@derive(Copy) pub struct Inside { priv listener: i32 }
 
 /// Starts the reader `name` in a fixed order, the socket and then the sandbox, so that
 /// nothing that reads the user's data runs outside it.

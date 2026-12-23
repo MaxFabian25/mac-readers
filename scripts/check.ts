@@ -1,4 +1,4 @@
-// Runs every check, or only the ones named: bun run check rust-test types
+// Runs every check, or only the ones named: bun run check test types
 // `bun run check faults` plants faults to see whether the checks notice them.
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Console, Effect, Schema, Stdio } from "effect";
@@ -7,9 +7,11 @@ import { READERS } from "../src/readers.ts";
 import { affected } from "./affected.ts";
 
 const CHECKS: Readonly<Record<string, string>> = {
-  "rust-format": "cargo fmt --all --check",
-  "rust-lint": "cargo clippy --locked --workspace --all-targets -- -D warnings",
-  "rust-test": "cargo test --locked --workspace",
+  // Blood 0.0.19 has no formatter yet.
+  "blood-lint": `bun --no-env-file src/blood.ts lint apple service ${READERS.join(" ")}`,
+  "blood-test": "bun --no-env-file src/blood.ts test rehearsal",
+  // The tests start both, the readers' parts on made-up data and the readers.
+  rehearsal: "bun --no-env-file scripts/build-rehearsal.ts",
   build: "bun --no-env-file src/main.ts build",
   binaries: "bun --no-env-file scripts/check-binaries.ts",
   format: "bun fmt --check",
@@ -23,12 +25,6 @@ const FAULTS = "bun --no-env-file scripts/plant-faults.ts";
 const commands: Readonly<Record<string, string>> = {
   ...CHECKS,
   faults: FAULTS,
-  ...Object.fromEntries(
-    READERS.map((name) => [
-      name,
-      `cargo test --locked -p mac-readers-service -p mac-readers-${name}`,
-    ]),
-  ),
 };
 
 class ChecksFailed extends Schema.TaggedError<

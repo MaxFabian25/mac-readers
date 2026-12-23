@@ -1,9 +1,10 @@
 // Builds the readers and puts them in place. Doing it again changes only what
 // differs, so a reader whose program is the same keeps running and keeps its
 // permission.
+import { release } from "node:os";
 import { Console, Effect, FileSystem, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { buildProgram } from "./blood.ts";
+import { buildProgram, unsupported } from "./blood.ts";
 import { Launchd } from "./launchd.ts";
 import { Protection } from "./protection.ts";
 import { ENGINE, Home, labelOf, pathsIn, READERS } from "./readers.ts";
@@ -23,9 +24,7 @@ const failed = (message: string) => new InstallFailed({ message });
 /** The Bun that is built into the engine of the Messages reader. bun.lock holds
  * its version and checksum, so the reader stays the same whichever Bun the user
  * has, and keeps its permission until this repository moves to another one. */
-export const PINNED_BUN = `${ROOT}/node_modules/@oven/bun-darwin-${
-  process.arch === "arm64" ? "aarch64" : "x64-baseline"
-}/bin/bun`;
+export const PINNED_BUN = `${ROOT}/node_modules/@oven/bun-darwin-aarch64/bin/bun`;
 
 const run = Effect.fnUntraced(function* (
   program: string,
@@ -156,7 +155,12 @@ const buildReader = Effect.fnUntraced(function* (
   yield* sign(name, labelOf(reader), identity, signing(reader));
 });
 
+/** Whether this folder and this Mac can build the readers. */
 const source = Effect.gen(function* () {
+  const reason = unsupported(process.arch, release());
+  if (reason !== undefined) {
+    return yield* failed(`${reason} Nothing was installed.`);
+  }
   const fs = yield* FileSystem.FileSystem;
   if (!(yield* fs.exists(`${ROOT}/blood/workspace.blood`))) {
     return yield* failed(

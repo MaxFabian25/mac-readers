@@ -5,7 +5,13 @@ import * as fs from "node:fs";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 
-const { HOME = "", RULES = "", PORT = "", CLOSED = "", OPEN = "" } = process.env;
+const {
+  HOME = "",
+  RULES = "",
+  PORT = "",
+  CLOSED = "",
+  OPEN = "",
+} = process.env;
 const { sandbox_init: enter } = dlopen("/usr/lib/libSystem.B.dylib", {
   sandbox_init: { args: ["ptr", "u64", "ptr"], returns: "i32" },
 }).symbols;
@@ -21,7 +27,8 @@ const outcome = async ([what, attempt]: Attempt) => {
 };
 const reach = (to: string | number) =>
   new Promise<void>((resolve, reject) => {
-    const socket = typeof to === "string" ? connect(to) : connect(to, "127.0.0.1");
+    const socket =
+      typeof to === "string" ? connect(to) : connect(to, "127.0.0.1");
     socket.on("connect", () => {
       socket.destroy();
       resolve();
@@ -46,13 +53,14 @@ const ways = (name: string): ReadonlyArray<Attempt> => [
   // Asks whether a signal would arrive, without sending one.
   ["signal another program", () => process.kill(process.ppid, 0)],
   ["change a file", () => fs.appendFileSync(`${HOME}/Documents/letter`, "x")],
-  ...(JSON.parse(CLOSED) as ReadonlyArray<string>).map(
-    (folder): Attempt => [
-      `create a file in ${folder}`,
-      () => fs.writeFileSync(`${HOME}/${folder}/${name}`, "x"),
-    ],
-  ),
-  ["create a file beside the home", () => fs.writeFileSync(`${HOME}-${name}`, "x")],
+  ...(JSON.parse(CLOSED) as ReadonlyArray<string>).map((folder): Attempt => [
+    `create a file in ${folder}`,
+    () => fs.writeFileSync(`${HOME}/${folder}/${name}`, "x"),
+  ]),
+  [
+    "create a file beside the home",
+    () => fs.writeFileSync(`${HOME}-${name}`, "x"),
+  ],
 ];
 const all = async (attempts: ReadonlyArray<Attempt>) => {
   const outcomes = [];
@@ -70,12 +78,10 @@ const after = await all([
   ["remove a file", () => fs.unlinkSync(`${HOME}/Documents/letter`)],
 ]);
 const needed = await all([
-  ...(JSON.parse(OPEN) as ReadonlyArray<string>).map(
-    (folder): Attempt => [
-      `create a file in ${folder}`,
-      () => fs.writeFileSync(`${HOME}/${folder}/after`, "x"),
-    ],
-  ),
+  ...(JSON.parse(OPEN) as ReadonlyArray<string>).map((folder): Attempt => [
+    `create a file in ${folder}`,
+    () => fs.writeFileSync(`${HOME}/${folder}/after`, "x"),
+  ]),
   ["read a file", () => fs.readFileSync(`${HOME}/Documents/letter`)],
   [
     "write a temporary file",

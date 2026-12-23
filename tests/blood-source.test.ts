@@ -19,7 +19,8 @@ const files = new Map(
     .readdirSync(BLOOD, { recursive: true, encoding: "utf8" })
     .filter(
       (path) =>
-        /\.(?:blood|c)$/.test(path) && !/^(?:\.blood|rehearsal)(?:\/|$)/.test(path),
+        /\.(?:blood|c)$/.test(path) &&
+        !/^(?:\.blood|rehearsal)(?:\/|$)/.test(path),
     )
     .sort()
     .map((path) => [
@@ -245,7 +246,7 @@ test("only the listed files name calls, listen or enter the sandbox", () => {
     "service/start.blood",
   ]);
   expect(where(/\bInside \{ (?!priv)/)).toEqual(["service/start.blood"]);
-  expect(where(/\bpub struct Inside \{ priv listener/)).toEqual([
+  expect(where(/\bpub struct Inside \{ priv listener: i32 \}/)).toEqual([
     "service/start.blood",
   ]);
   // What needs the sandbox asks for the proof.
@@ -261,13 +262,37 @@ test("only the listed files name calls, listen or enter the sandbox", () => {
   }
 });
 
+// The gate could open any of the user's files, so it opens nothing by a name that
+// it was given, and no reader opens a network port.
+test("the calls that could open more name what they open", () => {
+  const calls = [...files].flatMap(([path, source]) =>
+    [
+      ...source.matchAll(
+        /(?:"(?:open|read|socket)"$|\b(?:Launch|Clients|Sockets)\.(?:open|read|socket)\(.*?\))/gm,
+      ),
+    ].map(([call]) => `${path} ${call}`),
+  );
+  expect(calls.sort()).toEqual(
+    [
+      'messages/engine.blood "open"',
+      'messages/engine.blood "read"',
+      'messages/engine.blood Launch.open(c"/dev/null", 1, 0)',
+      "messages/engine.blood Launch.read(failed, mut error, 1)",
+      'service/serve.blood "read"',
+      "service/serve.blood Clients.read(client.fd, mut part, 16384)",
+      'service/socket.blood "socket"',
+      "service/socket.blood Sockets.socket(1, 1, 0)",
+    ].sort(),
+  );
+});
+
 // A line may hold the reader's name, a path of its own, a status and an error of
 // its own, and nothing that was read or asked.
 test("the log lines are the listed ones", () => {
   const lines = [...files].flatMap(([path, source]) =>
-    [...source.matchAll(/(?<!fn )\blog\(((?:"(?:[^"\\\n]|\\.)*"|[^"()])*)/g)].map(
-      ([, line = ""]) => `${path} ${line}`,
-    ),
+    [
+      ...source.matchAll(/(?<!fn )\blog\(((?:"(?:[^"\\\n]|\\.)*"|[^"()])*)/g),
+    ].map(([, line = ""]) => `${path} ${line}`),
   );
   expect(lines.sort()).toEqual(
     [
@@ -319,9 +344,9 @@ test("each reader names at most its one permission", () => {
     };
     expect(keys("Info"), reader).toEqual([...permission]);
     expect(keys("Entitlements"), reader).toEqual([...entitlement]);
-    expect(
-      fs.readFileSync(`${BLOOD}/${reader}/Info.plist`, "utf8"),
-    ).toContain(`<string>dev.maximilianfabian.mac-readers.${reader}</string>`);
+    expect(fs.readFileSync(`${BLOOD}/${reader}/Info.plist`, "utf8")).toContain(
+      `<string>dev.maximilianfabian.mac-readers.${reader}</string>`,
+    );
     expect(files.get(`${reader}/info.c`)?.trim(), reader).toBe(
       '__attribute__((used, section("__TEXT,__info_plist"))) static const char info[] = {\n#embed "Info.plist"\n};',
     );

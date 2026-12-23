@@ -143,14 +143,18 @@ test("the rules refuse real attempts too", async () => {
   await web.stop(true);
   other.close();
   // Each worked before, so what stopped it afterwards is the sandbox.
-  expect(said.before.filter(([, error]: [string, string]) => error)).toEqual([]);
+  expect(said.before.filter(([, error]: [string, string]) => error)).toEqual(
+    [],
+  );
   expect(said.before.length).toBeGreaterThan(20);
   expect(
     said.after.filter(
       ([, error]: [string, string]) => error !== "EPERM" && error !== "EACCES",
     ),
   ).toEqual([]);
-  expect(said.needed.filter(([, error]: [string, string]) => error)).toEqual([]);
+  expect(said.needed.filter(([, error]: [string, string]) => error)).toEqual(
+    [],
+  );
   expect(said.needed.length).toBe(OPEN_FOLDERS.length + 3);
 }, 20_000);
 

@@ -1,6 +1,5 @@
 // The private socket that the finished Messages reader opens, in a temporary
-// home. The tests of the other readers' socket are in
-// crates/service/tests/socket.rs.
+// home. The tests of the other readers' socket are in readers-service.test.ts.
 import { beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { createServer } from "node:net";

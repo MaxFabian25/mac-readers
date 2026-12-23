@@ -39,7 +39,7 @@ export const useTemporaryHome = () => {
   });
 };
 
-/** An example reply that the Rust tests check too. */
+/** An example reply that the tests of the readers check too. */
 export const example = (name: string) => () =>
   new Response(
     fs.readFileSync(`${import.meta.dir}/replies/${name}.json`, "utf8"),
