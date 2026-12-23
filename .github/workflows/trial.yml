@@ -6,7 +6,16 @@ permissions:
   contents: read
 jobs:
   trial:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+          - os: macos-14
+          - os: macos-14
+            llvm: true
+    name: ${{ matrix.os }} ${{ matrix.llvm && 'with LLVM from Homebrew' || 'with Apple clang' }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -14,4 +23,8 @@ jobs:
         with:
           bun-version: "1.5.0"
       - run: bun install --frozen-lockfile
+      - if: matrix.llvm
+        run: |
+          brew install --quiet llvm
+          echo "BLOOD_CC=$(brew --prefix llvm)/bin/clang" >> "$GITHUB_ENV"
       - run: bun --no-env-file trial/run.ts
