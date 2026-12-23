@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
-import { Effect, FileSystem, Layer } from "effect";
+import { ConfigProvider, Effect, FileSystem, Layer } from "effect";
 import {
   agentFile,
   build,
@@ -56,8 +56,10 @@ describe("build", () => {
     await Effect.runPromise(
       build(["calendar", "reminders", "contacts", "messages"], "Made-Up").pipe(
         Effect.provide(
-          Layer.merge(
+          Layer.mergeAll(
             fakeSpawner(ran, undefined, signature),
+            // Without the proxy of the Mac that runs this test.
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
             FileSystem.layerNoop({
               exists: () => Effect.succeed(true),
               makeDirectory: () => Effect.void,
@@ -86,10 +88,11 @@ describe("build", () => {
     const engine = `${BUILT}/${ENGINE}`;
     const blood = `${root}/target/blood`;
     // These settings and no others, because Blood and Apple's compiler obey them.
-    const compiler = `PATH=/usr/bin:/bin HOME=${blood}/home BLOOD_CACHE_DIR=${blood}/packages MACOSX_DEPLOYMENT_TARGET=15.0 ${blood}/${VERSION}/blood`;
+    const fixed = `PATH=/usr/bin:/bin HOME=${blood}/home MACOSX_DEPLOYMENT_TARGET=15.0`;
+    const program = `${blood}/${VERSION}/blood`;
     const readerCommands = (reader: Reader, entitlements = "") => [
-      `${compiler} pkg fetch`,
-      `${compiler} --db ${blood}/store build ${reader}.main -o ${BUILT}/mac-readers-${reader}`,
+      `${fixed} GIT_CONFIG_NOSYSTEM=1 ${program} pkg fetch`,
+      `${fixed} ${program} --db ${blood}/store build ${reader}.main -o ${BUILT}/mac-readers-${reader}`,
       `/usr/bin/codesign --force --sign Made-Up --identifier ${labelOf(reader)} --options runtime ${entitlements}${BUILT}/mac-readers-${reader}`,
     ];
     expect(ran).toEqual([
