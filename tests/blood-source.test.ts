@@ -34,9 +34,20 @@ const files = new Map(
         ),
     ]),
 );
+/** The same with every call in one piece, because Blood allows spaces and new
+ * lines around a dot and before a bracket. */
+const joined = new Map(
+  [...files].map(([path, source]) => [
+    path,
+    source
+      .replace(/\s*\.\s*/g, ".")
+      .replace(/\s+\(/g, "(")
+      .replace(/=\s+"/g, '= "'),
+  ]),
+);
 /** The same without what stands between quotes. */
 const code = new Map(
-  [...files].map(([path, source]) => [
+  [...joined].map(([path, source]) => [
     path,
     source
       .replace(/"""[\s\S]*?"""/g, '""')
@@ -269,7 +280,7 @@ test("only the listed files name calls, listen or enter the sandbox", () => {
 // The gate could open any of the user's files, so it opens nothing by a name that
 // it was given, and no reader opens a network port.
 test("the calls that could open more name what they open", () => {
-  const calls = [...files].flatMap(([path, source]) =>
+  const calls = [...joined].flatMap(([path, source]) =>
     [
       ...source.matchAll(
         /(?:= "(?:open|read|socket)"|\b(?:Launch|Clients|Sockets)\.(?:open|read|socket)\(.*?\))/gm,
@@ -292,7 +303,7 @@ test("the calls that could open more name what they open", () => {
 
 // What was read leaves a reader in a reply and in no other way.
 test("only the listed calls write", () => {
-  const calls = [...files].flatMap(([path, source]) =>
+  const calls = [...joined].flatMap(([path, source]) =>
     [...source.matchAll(/= "write"|\b\w+\.(?:send|write)\b(?:\(.*?\))?/gm)].map(
       ([call]) => `${path} ${call}`,
     ),
@@ -313,7 +324,7 @@ test("only the listed calls write", () => {
 // A line may hold the reader's name, a path of its own, a status and an error of
 // its own, and nothing that was read or asked.
 test("the log lines are the listed ones", () => {
-  const lines = [...files].flatMap(([path, source]) =>
+  const lines = [...joined].flatMap(([path, source]) =>
     [
       ...source.matchAll(/(?<!fn )\blog\(((?:"(?:[^"\\\n]|\\.)*"|[^"()])*)/g),
     ].map(([, line = ""]) => `${path} ${line}`),
