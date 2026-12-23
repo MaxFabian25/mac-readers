@@ -90,7 +90,7 @@ describe("build", () => {
   });
 });
 
-describe("install from tested", () => {
+describe("install from older-macs", () => {
   const head = "a".repeat(40);
   const other = "b".repeat(40);
   const attempt = async (
@@ -113,7 +113,7 @@ describe("install from tested", () => {
         if (verb === "ls-remote") {
           const current = remote;
           remote = last;
-          return current + "\trefs/heads/tested\n";
+          return current + "\trefs/heads/older-macs\n";
         }
         return "";
       },
@@ -149,15 +149,15 @@ describe("install from tested", () => {
       await attempt(head, head, "?? new.ts\n"),
       await attempt(head, head, "", "status"),
     ]) {
-      expect(result.failure).toContain("tested");
+      expect(result.failure).toContain("older-macs");
       expect(result.built).toBe(false);
     }
   });
 
-  test("builds a matching commit but does not install it if tested moves during the build", async () => {
+  test("builds a matching commit but does not install it if older-macs moves during the build", async () => {
     const result = await attempt(head, other);
     expect(result.built).toBe(true);
-    expect(result.failure).toContain("tested");
+    expect(result.failure).toContain("older-macs");
   });
 
   // It could start any engine then, or none.

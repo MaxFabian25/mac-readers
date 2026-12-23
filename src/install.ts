@@ -180,19 +180,21 @@ const git = (...args: Array<string>) =>
   }).pipe(
     Effect.scoped,
     Effect.mapError(() =>
-      failed("Git could not verify the tested branch. Nothing was installed."),
+      failed(
+        "Git could not verify the older-macs branch. Nothing was installed.",
+      ),
     ),
   );
 
 const tested = Effect.gen(function* () {
-  const ref = "refs/heads/tested";
+  const ref = "refs/heads/older-macs";
   const repository = "https://github.com/MaxFabian25/mac-readers.git";
   const remote = yield* git("ls-remote", "--exit-code", repository, ref);
   const head = (yield* git("rev-parse", "--verify", "HEAD")).trim();
   const changes = yield* git("status", "--porcelain", "--untracked-files=all");
   if (!head || remote !== `${head}\t${ref}\n` || changes !== "") {
     return yield* failed(
-      "Install from a clean checkout of the tested branch on GitHub.",
+      "Install from a clean checkout of the older-macs branch on GitHub.",
     );
   }
   return head;

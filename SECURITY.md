@@ -1,5 +1,7 @@
 # Security
 
+This version is for older Macs and gets no more fixes, also not for security problems.
+
 This page says what mac-readers protects, what it doesn't, and how you can check it.
 
 ## The short version

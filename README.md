@@ -1,4 +1,6 @@
-# mac-readers
+# mac-readers for older Macs
+
+**This is the last version for Intel Macs and macOS 14. It gets no more fixes.** On a Mac with Apple silicon and macOS 15 or later, use the [current version](https://github.com/MaxFabian25/mac-readers).
 
 Let an AI agent read Calendar, Reminders, Contacts and Messages on your Mac, without letting it change anything.
 
@@ -34,10 +36,10 @@ You ask your agent: "Is anything in the way of dinner on Thursday?" It calls `re
 
 You need macOS 14.4 or later, [Bun](https://bun.sh) 1.5.0 or later, [Rust](https://rustup.rs) and Apple's command line tools (`xcode-select --install`). The readers are built on your own Mac from code that you can read. They are written in Rust, except for the part that reads your messages, which is written in TypeScript with [Effect](https://effect.website). Only Bun's own part of that program comes ready-made, and its checksum is pinned in `bun.lock`.
 
-1. Download, build and start the readers. The installer checks with GitHub that your copy matches the `tested` branch, which advances after all the checks pass. Leave out the readers you don't want:
+1. Download, build and start the readers. The installer checks with GitHub that your copy matches the `older-macs` branch. Leave out the readers you don't want:
 
    ```bash
-   git clone --branch tested https://github.com/MaxFabian25/mac-readers.git
+   git clone --branch older-macs https://github.com/MaxFabian25/mac-readers.git
    cd mac-readers
    bun install --production --frozen-lockfile
    bun run mac-readers install calendar reminders contacts messages
@@ -56,7 +58,7 @@ You need macOS 14.4 or later, [Bun](https://bun.sh) 1.5.0 or later, [Rust](https
 
 If something doesn't work, run `~/.mac-readers/bin/mac-readers doctor`. It lets each reader try a read, and says whether that worked and what to do if it didn't. It shows none of your data.
 
-To update, run `git pull --ff-only` in the same folder and then repeat the last two commands of step 1. If you cloned `main`, run `git fetch origin` and `git switch tested` first. A reader that hasn't changed keeps running and keeps its permission as long as you install from the same folder. A new version of Bun on your Mac changes no reader, because the Messages reader is built with a Bun of its own.
+To install again, repeat the last two commands of step 1 in the same folder. If you installed from another branch, run `git fetch origin` and `git switch older-macs` first. A reader that hasn't changed keeps running and keeps its permission as long as you install from the same folder. A new version of Bun on your Mac changes no reader, because the Messages reader is built with a Bun of its own.
 
 To remove everything, run `~/.mac-readers/bin/mac-readers uninstall`, or add the name of one reader to remove only that one. The folder you downloaded, the entries in System Settings and the server in your agent stay until you remove them yourself.
 
