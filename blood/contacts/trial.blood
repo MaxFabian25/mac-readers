@@ -1,0 +1,27 @@
+/// Trial only. Prints made-up contacts.
+namespace contacts
+
+priv fn print(line: str) needs { service.LogFile } { service.log("contacts", line) }
+
+priv fn look(handle: Handle) needs { ContactsKit, service.LogFile, apple.Foundation, apple.Waiting, objc.AutoreleasePool, objc.ObjcArc, objc.BlockRuntime, std.mem.Arena } fails { apple.Nothing } {
+    let names = read_names(handle)?
+    print("matches|${names.len()}")
+    for one in names { print("name|${one.given}|${one.family}|${one.organization}") }
+}
+
+pub fn main() -> u8 {
+    provide { ContactsKit, service.LogFile, service.Mac, apple.Foundation, apple.Waiting, objc.Runtime, objc.DarwinAutoreleasePool, objc.TryRuntime, objc.ArcRuntime, objc.DarwinArc, objc.BlockSys, objc.DarwinBlockRuntime, std.mem.Arena } {
+        try { service.enter(service.framework_rules(service.home()?))? } catch { service.Stop { reason } => { print("will not start: $reason") } }
+        print("access ${access().word()}")
+        let store = ContactsKit.new_store(ContactsKit.store_class())
+        request_access(store)
+        objc.release(move store)
+        try {
+            look(.Phone { number: "+12025550123" })?
+            look(.Email { address: "ada@example.com" })?
+            look(.Phone { number: "+12025550199" })?
+            print("done")
+        } catch { apple.Nothing {} => print("failed") }
+        0
+    }
+}

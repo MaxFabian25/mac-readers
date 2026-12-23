@@ -1,0 +1,25 @@
+/// Trial only. Prints made-up events.
+namespace calendar
+
+priv fn shown(text: Option<str>) -> str { match text { .None => "null", .Some(text) => "\"$text\"" } }
+priv fn print(line: str) needs { service.LogFile } { service.log("calendar", line) }
+
+priv fn read() needs { EventKit, service.LogFile, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } fails { apple.Nothing } {
+    for one in read_calendars()? { print("calendar|${one.name}|${one.account}") }
+    // 2030-01-01 to 2030-02-01, where only made-up events are.
+    for one in read_events(1893456000.0, 1896134400.0)? {
+        print("event|${one.title}|${one.start_unix.to_i64()}|${one.end_unix.to_i64()}|${one.all_day}|${shown(one.time_zone)}|${one.status}|${one.free}|${shown(one.location)}|${one.calendar}")
+    }
+}
+
+pub fn main() -> u8 {
+    provide { EventKit, service.LogFile, service.Mac, apple.Foundation, objc.Runtime, objc.DarwinAutoreleasePool, objc.TryRuntime, objc.ArcRuntime, objc.DarwinArc, objc.BlockSys, objc.DarwinBlockRuntime, std.mem.Arena } {
+        try { service.enter(service.framework_rules(service.home()?))? } catch { service.Stop { reason } => { print("will not start: $reason") } }
+        print("access ${access().word()}")
+        let store = EventKit.new_store(EventKit.store_class())
+        request_access(store)
+        objc.release(move store)
+        try { read()?; print("done") } catch { apple.Nothing {} => print("failed") }
+        0
+    }
+}

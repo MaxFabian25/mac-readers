@@ -1,0 +1,17 @@
+name: Trial
+on:
+  push:
+    branches: [trial/blood-on-ci]
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile
+      - run: bun --no-env-file trial/run.ts
