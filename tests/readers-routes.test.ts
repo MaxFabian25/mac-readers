@@ -3,15 +3,12 @@
 // tests of the tools serve too, so both sides agree on every field.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
-import { mkdtempSync, rmSync } from "node:fs";
 import { test as temporary } from "./fakes.ts";
-import { event, rehearse, reminder } from "./rehearsal.ts";
+import { event, readReply, rehearse, reminder } from "./rehearsal.ts";
 import type { Data } from "./rehearsal.ts";
 
-const example = (name: string): unknown =>
-  JSON.parse(
-    fs.readFileSync(`${import.meta.dir}/replies/${name}.json`, "utf8"),
-  );
+const example = (name: string) =>
+  readReply(fs.readFileSync(`${import.meta.dir}/replies/${name}.json`, "utf8"));
 const seconds = (text: string) => Date.parse(text) / 1000;
 
 type Reader = ReturnType<typeof rehearse>;
@@ -19,7 +16,7 @@ let calendar: Reader;
 let reminders: Reader;
 let contacts: Reader;
 beforeAll(async () => {
-  temporary.home = mkdtempSync("/tmp/mac-readers-");
+  temporary.home = fs.mkdtempSync("/tmp/mac-readers-");
   [calendar, reminders, contacts] = [
     rehearse("calendar"),
     rehearse("reminders"),
@@ -33,7 +30,7 @@ afterAll(async () => {
   for (const reader of [calendar, reminders, contacts]) {
     await reader[Symbol.asyncDispose]();
   }
-  rmSync(temporary.home, { recursive: true, force: true });
+  fs.rmSync(temporary.home, { recursive: true, force: true });
 });
 
 const WEEK =
@@ -43,7 +40,7 @@ const WEEK =
 const served = async (one: ReturnType<typeof event>, data: Data = {}) => {
   calendar.hold({ ...data, events: [one] });
   const { body } = await calendar.get(WEEK);
-  return body.events[0];
+  return body.events?.[0];
 };
 
 describe("every reader", () => {
@@ -263,7 +260,7 @@ describe("Calendar", () => {
           { zone },
         );
         expect(
-          [one.start, one.end, one.allDay, one.timeZone],
+          [one?.start, one?.end, one?.allDay, one?.timeZone],
           `${zone} ${next}`,
         ).toEqual([first, last, true, null]);
       }
@@ -272,7 +269,7 @@ describe("Calendar", () => {
     const short = await served(
       event({ allDay: true, start: midnight, end: midnight }),
     );
-    expect([short.start, short.end]).toEqual(["2026-12-10", "2026-12-10"]);
+    expect([short?.start, short?.end]).toEqual(["2026-12-10", "2026-12-10"]);
   });
 
   test("leaves out a cancelled event and one without a real date", async () => {
@@ -371,9 +368,7 @@ describe("Reminders", () => {
     reminders.hold(data);
     const { status, body } = await reminders.get(url);
     expect(status, JSON.stringify(body)).toBe(200);
-    return (body.reminders as ReadonlyArray<{ readonly id: string }>).map(
-      ({ id }) => id,
-    );
+    return body.reminders?.map(({ id }) => id);
   };
   const due = (id: string, at: string) => reminder({ id, due: seconds(at) });
 
@@ -455,9 +450,15 @@ describe("Reminders", () => {
       ),
     });
     const { body } = await reminders.get("/v1/reminders");
-    expect(
-      body.reminders.map(({ priority }: { priority: string }) => priority),
-    ).toEqual(["none", "high", "high", "medium", "low", "low", "none"]);
+    expect(body.reminders?.map(({ priority }) => priority)).toEqual([
+      "none",
+      "high",
+      "high",
+      "medium",
+      "low",
+      "low",
+      "none",
+    ]);
   });
 
   test("that fail or never come do not look like an empty list", async () => {
@@ -502,7 +503,7 @@ describe("Contacts", () => {
   const nameOf = async (...names: ReadonlyArray<ReturnType<typeof person>>) => {
     contacts.hold({ contacts: [{ handle: "+12025550101", names }] });
     const { body } = await contacts.get("/v1/names?handle=%2B12025550101");
-    return body.names[0].name;
+    return body.names?.[0]?.name;
   };
 
   test("give one name for each address that is asked", async () => {
@@ -611,6 +612,6 @@ describe("Contacts", () => {
     }
     expect(contacts.asked()).toEqual([]);
     const { status, body } = await contacts.get(`/v1/names?${many(50)}`);
-    expect([status, body.names.length]).toEqual([200, 50]);
+    expect([status, body.names?.length]).toEqual([200, 50]);
   });
 });

@@ -6,6 +6,7 @@ import { expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
+import { Schema } from "effect";
 import { macosLets } from "../src/protection.ts";
 import { test as temporary, useTemporaryHome } from "./fakes.ts";
 import { rehearse, REHEARSAL } from "./rehearsal.ts";
@@ -91,22 +92,36 @@ test("a running reader reaches Apple's services for its data and nothing else", 
   ] as const;
   for (const question of closed) {
     // This process has no sandbox, so the answer comes from the rules.
-    expect(lets(process.pid, question), `${question} outside`).toBe(true);
-    expect(lets(reader.child.pid, question), `${question}`).toBe(false);
+    expect(lets(process.pid, question), `${question.join(" ")} outside`).toBe(
+      true,
+    );
+    expect(lets(reader.child.pid, question), question.join(" ")).toBe(false);
   }
   for (const question of [
     ...OPEN_FOLDERS.map(
       (folder) => ["file-write-create", A_PATH, `${home}/${folder}`] as const,
+    ),
+    ...OPEN_FOLDERS.map(
+      (folder) => ["file-read-data", A_PATH, `${home}/${folder}`] as const,
     ),
     ["file-write-data", A_PATH, "/dev/null"],
     ["file-write-data", A_PATH, fs.realpathSync(tmpdir())],
     ["file-read-data", A_PATH, home],
     ...OPEN_SERVICES.map((name) => ["mach-lookup", A_SERVICE, name] as const),
   ] as const) {
-    expect(lets(reader.child.pid, question), `${question}`).toBe(true);
+    expect(lets(reader.child.pid, question), question.join(" ")).toBe(true);
   }
   temporary.home = fs.realpathSync(`${home}/..`);
 });
+
+/** Each attempt with the error that stopped it, or nothing. */
+const Outcomes = Schema.Array(Schema.Tuple([Schema.String, Schema.String]));
+const readOutcomes = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({ before: Outcomes, after: Outcomes, needed: Outcomes }),
+  ),
+  { onExcessProperty: "error" },
+);
 
 test("the rules refuse real attempts too", async () => {
   temporary.home = fs.realpathSync(temporary.home);
@@ -139,22 +154,16 @@ test("the rules refuse real attempts too", async () => {
       stderr: "inherit",
     },
   );
-  const said = JSON.parse(await new Response(child.stdout).text());
+  const said = readOutcomes(await new Response(child.stdout).text());
   await web.stop(true);
   other.close();
   // Each worked before, so what stopped it afterwards is the sandbox.
-  expect(said.before.filter(([, error]: [string, string]) => error)).toEqual(
-    [],
-  );
+  expect(said.before.filter(([, error]) => error)).toEqual([]);
   expect(said.before.length).toBeGreaterThan(20);
   expect(
-    said.after.filter(
-      ([, error]: [string, string]) => error !== "EPERM" && error !== "EACCES",
-    ),
+    said.after.filter(([, error]) => error !== "EPERM" && error !== "EACCES"),
   ).toEqual([]);
-  expect(said.needed.filter(([, error]: [string, string]) => error)).toEqual(
-    [],
-  );
+  expect(said.needed.filter(([, error]) => error)).toEqual([]);
   expect(said.needed.length).toBe(OPEN_FOLDERS.length + 3);
 }, 20_000);
 

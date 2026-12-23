@@ -102,15 +102,15 @@ describe("the server", () => {
     stalled.on("data", (part) => {
       taken += part.length;
     });
-    const finished = new Promise((resolve) => stalled.on("end", resolve));
+    const finished = Promise.withResolvers<void>();
+    stalled.on("end", finished.resolve);
     stalled.resume();
-    await finished;
+    await finished.promise;
     expect(taken).toBeGreaterThan(4 * 1024 * 1024);
-    const reply = new Promise<string>((resolve) =>
-      half.on("data", (part) => resolve(String(part))),
-    );
+    const reply = Promise.withResolvers<string>();
+    half.on("data", (part) => reply.resolve(String(part)));
     half.write("mes HTTP/1.1\r\nHost: localhost\r\n\r\n");
-    expect(await reply).toEndWith(OK);
+    expect(await reply.promise).toEndWith(OK);
   });
 
   test("answers many at once and refuses what is no request", async () => {

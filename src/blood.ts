@@ -88,7 +88,7 @@ const compiler = Effect.gen(function* () {
 /** Runs the compiler in `cwd`. */
 export const blood = Effect.fnUntraced(function* (
   args: ReadonlyArray<string>,
-  cwd = `${ROOT}/blood`,
+  cwd: string = `${ROOT}/blood`,
 ) {
   yield* run(yield* compiler, args, cwd);
 });
@@ -101,8 +101,8 @@ export const buildProgram = Effect.fn("buildProgram")(function* (
   code?: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  // In a copy, and from an empty store: Blood orders what it builds by what its
-  // store holds, so only an empty one gives the same bytes every time.
+  // In a copy, and from an empty store, so that nothing of an earlier build can
+  // end up in a reader.
   const copy = `${FOLDER}/source`;
   const store = `${FOLDER}/store`;
   for (const folder of [copy, store]) {
@@ -125,6 +125,8 @@ export const buildProgram = Effect.fn("buildProgram")(function* (
 if (import.meta.main) {
   BunRuntime.runMain(
     Effect.gen(function* () {
+      // A new checkout holds only the checksum of Blood's own package.
+      yield* blood(["pkg", "fetch"]);
       yield* blood(yield* (yield* Stdio.Stdio).args);
     }).pipe(Effect.provide(BunServices.layer)),
   );

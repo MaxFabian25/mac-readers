@@ -3,43 +3,67 @@
 // data. It asks macOS for no permission. `bun run check rehearsal` builds it.
 import { expect } from "bun:test";
 import * as fs from "node:fs";
+import { Schema } from "effect";
 import { pathsIn } from "../src/readers.ts";
 import { test as temporary } from "./fakes.ts";
 import { request, send } from "./reader.ts";
 
 export const REHEARSAL = `${import.meta.dir}/../target/rehearsal`;
 
-const EVENT = {
+interface Event {
+  readonly id: string;
+  readonly calendarId: string | null;
+  readonly calendar: string;
+  readonly title: string;
+  /** Seconds since 1970. */
+  readonly start: number;
+  readonly end: number;
+  readonly allDay: boolean;
+  readonly timeZone: string | null;
+  readonly status: string;
+  readonly free: boolean;
+  readonly location: string | null;
+}
+const EVENT: Event = {
   id: "event-1",
-  calendarId: "calendar-1" as string | null,
+  calendarId: "calendar-1",
   calendar: "Work",
   title: "Planning",
-  /** Seconds since 1970. */
   start: Date.UTC(2026, 11, 10, 9, 30) / 1000,
   end: Date.UTC(2026, 11, 10, 10) / 1000,
   allDay: false,
-  timeZone: "Europe/Paris" as string | null,
+  timeZone: "Europe/Paris",
   status: "confirmed",
   free: false,
-  location: "Room 1" as string | null,
+  location: "Room 1",
 };
-const REMINDER = {
+interface Reminder {
+  readonly id: string;
+  readonly list: string;
+  readonly title: string;
+  readonly notes: string | null;
+  /** Seconds since 1970. */
+  readonly due: number | null;
+  /** The day, for a due date without a time. */
+  readonly day: string | null;
+  readonly priority: number;
+  readonly completed: boolean;
+}
+const REMINDER: Reminder = {
   id: "reminder-1",
   list: "Home",
   title: "Milk",
-  notes: null as string | null,
-  /** Seconds since 1970. */
-  due: null as number | null,
-  /** The day, for a due date without a time. */
-  day: null as string | null,
+  notes: null,
+  due: null,
+  day: null,
   priority: 0,
   completed: false,
 };
-export const event = (values: Partial<typeof EVENT>) => ({
+export const event = (values: Partial<Event>): Event => ({
   ...EVENT,
   ...values,
 });
-export const reminder = (values: Partial<typeof REMINDER>) => ({
+export const reminder = (values: Partial<Reminder>): Reminder => ({
   ...REMINDER,
   title: values.id ?? REMINDER.title,
   ...values,
@@ -56,8 +80,8 @@ export interface Data {
     readonly name: string;
     readonly account: string;
   }>;
-  readonly events?: ReadonlyArray<typeof EVENT>;
-  readonly reminders?: ReadonlyArray<typeof REMINDER>;
+  readonly events?: ReadonlyArray<Event>;
+  readonly reminders?: ReadonlyArray<Reminder>;
   readonly contacts?: ReadonlyArray<{
     readonly handle: string;
     readonly names: ReadonlyArray<{
@@ -67,6 +91,65 @@ export interface Data {
     }>;
   }>;
 }
+
+const Text = Schema.NullOr(Schema.String);
+/** Every field that a reply of these readers can have. */
+export const readReply = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      version: Schema.Literal(1),
+      reader: Schema.optionalKey(Schema.String),
+      access: Schema.optionalKey(Schema.String),
+      error: Schema.optionalKey(Schema.String),
+      detail: Schema.optionalKey(Schema.String),
+      from: Schema.optionalKey(Text),
+      to: Schema.optionalKey(Text),
+      calendars: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            id: Schema.String,
+            name: Schema.String,
+            account: Schema.String,
+          }),
+        ),
+      ),
+      events: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            id: Schema.String,
+            calendarId: Text,
+            calendar: Schema.String,
+            title: Schema.String,
+            start: Schema.String,
+            end: Schema.String,
+            allDay: Schema.Boolean,
+            timeZone: Text,
+            status: Schema.String,
+            busy: Schema.Boolean,
+            location: Text,
+          }),
+        ),
+      ),
+      reminders: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            id: Schema.String,
+            list: Schema.String,
+            title: Schema.String,
+            due: Text,
+            allDay: Schema.Boolean,
+            priority: Schema.String,
+            notes: Text,
+          }),
+        ),
+      ),
+      names: Schema.optionalKey(
+        Schema.Array(Schema.Struct({ handle: Schema.String, name: Text })),
+      ),
+    }),
+  ),
+  { onExcessProperty: "error" },
+);
 
 /** Starts `reader` in the temporary home. Its socket and log are as a real
  * reader's. */
@@ -121,7 +204,7 @@ export const rehearse = (reader: string) => {
     get: async (url: string) => {
       const reply = await send(socket, request(`GET ${url}`));
       const [head = "", body = ""] = reply.split("\r\n\r\n");
-      return { status: Number(head.slice(9, 12)), body: JSON.parse(body) };
+      return { status: Number(head.slice(9, 12)), body: readReply(body) };
     },
     /** The status of a request with another method or `Host`. */
     status: async (method: string, url: string, host: string | null) => {
