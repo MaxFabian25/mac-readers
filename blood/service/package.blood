@@ -1,0 +1,6 @@
+/// What the readers share. `symbols` is every call to macOS it may make.
+Package {
+    name: "service"
+    caps: []
+    ffi: Ffi { symbols: ["getenv", "realpath", "sandbox_free_error", "sandbox_init", "strlcpy", "write"] }
+}

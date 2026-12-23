@@ -1,0 +1,138 @@
+/// Reads contact names through the Contacts framework. This is the one file of the
+/// reader that reaches the data, and package.blood lists every call it may make.
+namespace contacts
+
+@derive(Copy) pub struct Store {}
+@derive(Copy) pub struct Request {}
+/// A request before its initialiser, which takes it over.
+@repr(transparent) @derive(Copy) pub struct Blank { priv raw: u64 }
+@derive(Copy) pub struct Predicate {}
+@derive(Copy) pub struct Number {}
+@derive(Copy) pub struct ContactRef {}
+
+pub extern service ContactsKit {
+    @objc_class("CNContactStore") fn store_class() -> objc.ObjcClass
+    @objc_class("CNContactFetchRequest") fn request_class() -> objc.ObjcClass
+    @objc_class("CNContact") fn contact_class() -> objc.ObjcClass
+    @objc_class("CNPhoneNumber") fn number_class() -> objc.ObjcClass
+    @objc("new") fn new_store(cls: objc.ObjcClass) -> objc.Retained<Store>
+    @objc("authorizationStatusForEntityType:") fn status(cls: objc.ObjcClass, kind: i64) -> i64
+    @objc("requestAccessForEntityType:completionHandler:") fn request(store: objc.Retained<Store>, kind: i64, block: objc.OnceBlock<fn(bool, Option<std.ffi.Ptr<u8>>)>)
+    @objc("phoneNumberWithStringValue:") fn number(cls: objc.ObjcClass, text: objc.Id<objc.NsString>) -> Option<objc.Id<Number>>
+    @objc("predicateForContactsMatchingPhoneNumber:") fn by_number(cls: objc.ObjcClass, number: objc.Id<Number>) -> Option<objc.Id<Predicate>>
+    @objc("predicateForContactsMatchingEmailAddress:") fn by_address(cls: objc.ObjcClass, address: objc.Id<objc.NsString>) -> Option<objc.Id<Predicate>>
+    @objc("addObject:") fn add_key(keys: apple.Found, key: objc.Id<objc.NsString>)
+    @objc("alloc") fn alloc_request(cls: objc.ObjcClass) -> Blank
+    @objc("initWithKeysToFetch:") fn init_request(blank: Blank, keys: apple.Found) -> objc.Retained<Request>
+    @objc("setPredicate:") fn set_predicate(request: objc.Retained<Request>, predicate: objc.Id<Predicate>)
+    @objc("enumerateContactsWithFetchRequest:error:usingBlock:") fn each(store: objc.Retained<Store>, request: objc.Retained<Request>, mut error: Option<std.ffi.Ptr<u8>>, block: objc.ObjcBlock<fn(objc.Id<ContactRef>, std.ffi.MutPtr<u8>)>) -> bool
+    @objc("addObject:") fn keep(into: apple.Found, contact: objc.Id<ContactRef>)
+    @objc("count") fn count(found: apple.Found) -> u64
+    @objc("objectAtIndex:") fn contact_at(found: apple.Found, at: u64) -> objc.Id<ContactRef>
+    @objc("givenName") fn given(contact: objc.Id<ContactRef>) -> Option<objc.Id<objc.NsString>>
+    @objc("familyName") fn family(contact: objc.Id<ContactRef>) -> Option<objc.Id<objc.NsString>>
+    @objc("organizationName") fn organization(contact: objc.Id<ContactRef>) -> Option<objc.Id<objc.NsString>>
+    @objc_block("once") fn answered(f: |bool, Option<std.ffi.Ptr<u8>>| -> ()) -> objc.OnceBlock<fn(bool, Option<std.ffi.Ptr<u8>>)>
+    @objc_block("repeatable") fn keeping(f: |objc.Id<ContactRef>, std.ffi.MutPtr<u8>| -> ()) -> objc.ObjcBlock<fn(objc.Id<ContactRef>, std.ffi.MutPtr<u8>)>
+}
+
+/// `CNEntityTypeContacts`.
+priv const CONTACTS: i64 = 0
+
+/// What `CNAuthorizationStatus` lets the reader do.
+pub fn access_of(status: i64) -> service.Access {
+    if status == 3 { .Granted } else if status == 4 { .Limited } else if status == 0 { .NotDetermined } else { .Denied }
+}
+
+pub fn access() -> service.Access needs { ContactsKit } { access_of(ContactsKit.status(ContactsKit.store_class(), CONTACTS)) }
+
+priv fn say_answer(granted: bool) needs { service.LogFile } { service.log("contacts", "access granted: $granted") }
+
+/// Asks macOS for Contacts access. The first call shows the Allow prompt; later ones
+/// answer from the stored choice. The store stays, because the request needs it.
+pub fn request_access(store: objc.Retained<Store>) needs { ContactsKit, service.LogFile, objc.BlockRuntime } {
+    let block = ContactsKit.answered({ (granted, error) -> () => say_answer(granted) })
+    ContactsKit.request(store, CONTACTS, block)
+    objc.once_block_release(move block)
+}
+
+/// The only fields a fetch fills: given name, family name, organisation, and the one
+/// that macOS compares with `handle`. Without that one macOS finds the contact, fails to
+/// compare it and says that nobody matches. These are the values of Apple's constants,
+/// such as `CNContactGivenNameKey`.
+pub fn keys_for(handle: Handle) -> [str; 4] {
+    ["givenName", "familyName", "organizationName", match handle { .Phone { .. } => "phoneNumbers", .Email { .. } => "emailAddresses" }]
+}
+
+priv fn text(value: str) -> objc.Id<objc.NsString> needs { apple.Foundation, std.mem.Arena } fails { apple.Nothing } {
+    let value = try { std.ffi.CStr.from_str(value)? } catch { std.Malformed { .. } => fail apple.Nothing {} }
+    let .Some(text) = apple.Foundation.string(apple.Foundation.string_class(), value) else { fail apple.Nothing {} }
+    text
+}
+
+priv fn predicate_for(handle: Handle) -> objc.Id<Predicate> needs { ContactsKit, apple.Foundation, objc.AutoreleasePool, std.mem.Arena } fails { apple.Nothing } {
+    let found = match handle {
+        .Phone { number } => {
+            let digits = text(number)?
+            defer objc.end_autoreleased(move digits)
+            let .Some(number) = ContactsKit.number(ContactsKit.number_class(), digits) else { fail apple.Nothing {} }
+            defer objc.end_autoreleased(move number)
+            ContactsKit.by_number(ContactsKit.contact_class(), number)
+        }
+        .Email { address } => {
+            let address = text(address)?
+            defer objc.end_autoreleased(move address)
+            ContactsKit.by_address(ContactsKit.contact_class(), address)
+        }
+    }
+    let .Some(predicate) = found else { fail apple.Nothing {} }
+    predicate
+}
+
+/// Fills `into` with every contact that matches `handle`, and says whether that worked.
+/// macOS can find nobody and give an error at once. The call that returns a list would
+/// hide that error, so this one is used.
+priv fn collect(store: objc.Retained<Store>, handle: Handle, into: apple.Found) -> bool needs { ContactsKit, apple.Foundation, apple.Waiting, objc.AutoreleasePool, objc.ObjcArc, objc.BlockRuntime, std.mem.Arena } fails { apple.Nothing } {
+    let keys = apple.Waiting.new_list(apple.Waiting.list_class())
+    defer apple.Waiting.release_list(keys)
+    for key in keys_for(handle) {
+        let key = text(key)?
+        ContactsKit.add_key(keys, key)
+        objc.end_autoreleased(move key)
+    }
+    let predicate = predicate_for(handle)?
+    defer objc.end_autoreleased(move predicate)
+    let request = ContactsKit.init_request(ContactsKit.alloc_request(ContactsKit.request_class()), keys)
+    defer objc.release(move request)
+    ContactsKit.set_predicate(request, predicate)
+    let block = ContactsKit.keeping({ (contact, stop) -> () => ContactsKit.keep(into, contact) })
+    let error: Option<std.ffi.Ptr<u8>> = .None
+    let worked = ContactsKit.each(store, request, mut error, block)
+    objc.block_release(move block)
+    worked && error is .None
+}
+
+priv fn names_in(store: objc.Retained<Store>, handle: Handle, found: apple.Found) -> Vec<RawName> needs { ContactsKit, apple.Foundation, apple.Waiting, objc.AutoreleasePool, objc.ObjcArc, objc.BlockRuntime, std.mem.Arena } fails { apple.Nothing } {
+    if !collect(store, handle, found)? { fail apple.Nothing {} }
+    let names: Vec<RawName> = []
+    for at in 0..ContactsKit.count(found) {
+        let contact = ContactsKit.contact_at(found, at)
+        defer objc.end_autoreleased(move contact)
+        names.push(RawName {
+            given: apple.text_of(move ContactsKit.given(contact))?
+            family: apple.text_of(move ContactsKit.family(contact))?
+            organization: apple.text_of(move ContactsKit.organization(contact))?
+        })
+    }
+    names
+}
+
+/// The name fields of every contact that matches `handle`. Each read opens a store of its
+/// own, so no cache outlives one request.
+pub fn read_names(handle: Handle) -> Vec<RawName> needs { ContactsKit, apple.Foundation, apple.Waiting, objc.AutoreleasePool, objc.ObjcArc, objc.BlockRuntime, std.mem.Arena } fails { apple.Nothing } {
+    let store = ContactsKit.new_store(ContactsKit.store_class())
+    defer objc.release(move store)
+    let found = apple.Waiting.new_list(apple.Waiting.list_class())
+    defer apple.Waiting.release_list(found)
+    objc.with_autorelease_pool({ => names_in(store, handle, found)? })
+}

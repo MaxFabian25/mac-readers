@@ -1,0 +1,26 @@
+/// The Calendar reader. `symbols` is every call to EventKit it may make: getters, the
+/// access request and the fetch by date.
+Package {
+    name: "calendar"
+    entry: "calendar.main"
+    caps: []
+    deps: [
+        Dep { name: "apple", allow_ffi: true }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "service", allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "EKEvent", "EKEventStore",
+            "authorizationStatusForEntityType:", "availability", "calendar",
+            "calendarIdentifier", "calendarItemIdentifier", "calendarsForEntityType:",
+            "count", "endDate", "eventIdentifier", "eventsMatchingPredicate:", "isAllDay",
+            "location", "new", "objectAtIndex:",
+            "predicateForEventsWithStartDate:endDate:calendars:",
+            "requestFullAccessToEventsWithCompletion:", "source", "startDate", "status",
+            "timeZone", "title",
+            "_Block_copy",
+        ]
+        macos: Link { c_sources: ["info.c"], frameworks: ["EventKit"] }
+    }
+}

@@ -1,0 +1,14 @@
+namespace contacts
+
+/// A phone number or an email address to look up.
+@derive(Eq, Show)
+pub enum Handle {
+    /// `+` and 3 to 15 digits.
+    Phone { number: str }
+    /// `local@domain`, with a dot in the domain.
+    Email { address: str }
+}
+
+/// The three name fields of one matching contact.
+@derive(Eq, Show)
+pub struct RawName { pub given: str, pub family: str, pub organization: str }

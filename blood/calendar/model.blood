@@ -1,0 +1,30 @@
+/// The events the reader serves, and how the values read off an `EKEvent` become one.
+namespace calendar
+
+@derive(Eq, Show)
+pub struct Calendar {
+    pub id: str
+    pub name: str
+    /// The account that holds the calendar, such as `iCloud`.
+    pub account: str
+}
+
+/// `EventKit`'s status values.
+@derive(Eq, Show, Copy)
+pub enum RawStatus { Unset, Confirmed, Tentative, Cancelled }
+
+/// The values read off one `EKEvent`.
+pub struct RawEvent {
+    pub id: str
+    pub calendar_id: Option<str>
+    pub calendar: str
+    pub title: str
+    /// Seconds since 1970.
+    pub start_unix: f64
+    pub end_unix: f64
+    pub all_day: bool
+    pub time_zone: Option<str>
+    pub status: RawStatus
+    pub free: bool
+    pub location: Option<str>
+}

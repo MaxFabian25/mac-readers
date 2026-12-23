@@ -1,0 +1,23 @@
+/// The reminders the reader serves, and how the values read off an `EKReminder` become
+/// one.
+namespace reminders
+
+/// When a reminder is due. Without a time it is a day, and `unix` the start of that day
+/// on this Mac.
+@derive(Eq, Show, Copy)
+pub struct RawDue { pub unix: f64, pub day: Option<Day> }
+
+@derive(Eq, Show, Copy)
+pub struct Day { pub year: i64, pub month: i64, pub day: i64 }
+
+/// The values read off one `EKReminder`.
+pub struct RawReminder {
+    pub id: str
+    pub list: str
+    pub title: str
+    pub notes: Option<str>
+    pub due: Option<RawDue>
+    /// `EventKit`'s priority, 0 to 9.
+    pub priority: u64
+    pub completed: bool
+}

@@ -1,0 +1,159 @@
+/// Reads Calendar through `EventKit`. This is the one file of the reader that reaches
+/// the data, and package.blood lists every call it may make.
+namespace calendar
+
+@derive(Copy) pub struct Store {}
+@derive(Copy) pub struct EventRef {}
+@derive(Copy) pub struct CalendarRef {}
+@derive(Copy) pub struct SourceRef {}
+@derive(Copy) pub struct Events {}
+@derive(Copy) pub struct Calendars {}
+@derive(Copy) pub struct Predicate {}
+
+pub extern service EventKit {
+    @objc_class("EKEventStore") fn store_class() -> objc.ObjcClass
+    @objc("new") fn new_store(cls: objc.ObjcClass) -> objc.Retained<Store>
+    @objc("authorizationStatusForEntityType:") fn status(cls: objc.ObjcClass, kind: u64) -> i64
+    @objc("requestFullAccessToEventsWithCompletion:") fn request(store: objc.Retained<Store>, block: objc.OnceBlock<fn(bool, Option<std.ffi.Ptr<u8>>)>)
+    @objc("calendarsForEntityType:") fn calendars(store: objc.Retained<Store>, kind: u64) -> Option<objc.Id<Calendars>>
+    @objc("predicateForEventsWithStartDate:endDate:calendars:") fn predicate(store: objc.Retained<Store>, from: objc.Id<apple.NsDate>, to: objc.Id<apple.NsDate>, every: Option<std.ffi.Ptr<u8>>) -> Option<objc.Id<Predicate>>
+    @objc("eventsMatchingPredicate:") fn events(store: objc.Retained<Store>, predicate: objc.Id<Predicate>) -> Option<objc.Id<Events>>
+    @objc("count") fn event_count(events: objc.Id<Events>) -> u64
+    @objc("objectAtIndex:") fn event_at(events: objc.Id<Events>, at: u64) -> objc.Id<EventRef>
+    @objc("count") fn calendar_count(calendars: objc.Id<Calendars>) -> u64
+    @objc("objectAtIndex:") fn calendar_at(calendars: objc.Id<Calendars>, at: u64) -> objc.Id<CalendarRef>
+    @objc("calendarIdentifier") fn calendar_id(calendar: objc.Id<CalendarRef>) -> Option<objc.Id<objc.NsString>>
+    @objc("title") fn calendar_title(calendar: objc.Id<CalendarRef>) -> Option<objc.Id<objc.NsString>>
+    @objc("source") fn source(calendar: objc.Id<CalendarRef>) -> Option<objc.Id<SourceRef>>
+    @objc("title") fn source_title(source: objc.Id<SourceRef>) -> Option<objc.Id<objc.NsString>>
+    @objc("eventIdentifier") fn event_id(event: objc.Id<EventRef>) -> Option<objc.Id<objc.NsString>>
+    @objc("calendarItemIdentifier") fn item_id(event: objc.Id<EventRef>) -> Option<objc.Id<objc.NsString>>
+    @objc("calendar") fn calendar_of(event: objc.Id<EventRef>) -> Option<objc.Id<CalendarRef>>
+    @objc("title") fn title(event: objc.Id<EventRef>) -> Option<objc.Id<objc.NsString>>
+    @objc("startDate") fn start(event: objc.Id<EventRef>) -> Option<objc.Id<apple.NsDate>>
+    @objc("endDate") fn end(event: objc.Id<EventRef>) -> Option<objc.Id<apple.NsDate>>
+    @objc("isAllDay") fn all_day(event: objc.Id<EventRef>) -> bool
+    @objc("timeZone") fn time_zone(event: objc.Id<EventRef>) -> Option<objc.Id<apple.NsTimeZone>>
+    @objc("status") fn event_status(event: objc.Id<EventRef>) -> i64
+    @objc("availability") fn availability(event: objc.Id<EventRef>) -> i64
+    @objc("location") fn location(event: objc.Id<EventRef>) -> Option<objc.Id<objc.NsString>>
+    @objc_block("once") fn answered(f: |bool, Option<std.ffi.Ptr<u8>>| -> ()) -> objc.OnceBlock<fn(bool, Option<std.ffi.Ptr<u8>>)>
+}
+
+/// `EKEntityTypeEvent`.
+priv const EVENTS: u64 = 0
+
+/// What `EKAuthorizationStatus` lets the reader do.
+pub fn access_of(status: i64) -> service.Access {
+    if status == 3 { .Granted } else if status == 0 { .NotDetermined } else { .Denied }
+}
+
+pub fn access() -> service.Access needs { EventKit } { access_of(EventKit.status(EventKit.store_class(), EVENTS)) }
+
+priv fn say_answer(granted: bool, error: Option<std.ffi.Ptr<u8>>) needs { service.LogFile } {
+    service.log("calendar", "access granted: $granted")
+}
+
+/// Asks macOS for Calendar access. The first call shows the Allow prompt; later ones
+/// answer from the stored choice. The store stays, because the request needs it.
+pub fn request_access(store: objc.Retained<Store>) needs { EventKit, service.LogFile, objc.BlockRuntime } {
+    let block = EventKit.answered({ (granted, error) -> () => say_answer(granted, error) })
+    EventKit.request(store, block)
+    objc.once_block_release(move block)
+}
+
+priv fn read_calendar(calendar: objc.Id<CalendarRef>) -> Calendar needs { EventKit, apple.Foundation, objc.AutoreleasePool } fails { apple.Nothing } {
+    let account = match EventKit.source(calendar) {
+        .None => ""
+        .Some(source) => {
+            defer objc.end_autoreleased(move source)
+            apple.text_of(move EventKit.source_title(source))?
+        }
+    }
+    Calendar {
+        id: apple.text_of(move EventKit.calendar_id(calendar))?
+        name: apple.text_of(move EventKit.calendar_title(calendar))?
+        account
+    }
+}
+
+priv fn read_event(event: objc.Id<EventRef>) -> RawEvent needs { EventKit, apple.Foundation, objc.AutoreleasePool } fails { apple.Nothing } {
+    let (calendar_id, calendar): (Option<str>, str) = match EventKit.calendar_of(event) {
+        .None => (.None, "")
+        .Some(calendar) => {
+            defer objc.end_autoreleased(move calendar)
+            (.Some(apple.text_of(move EventKit.calendar_id(calendar))?), apple.text_of(move EventKit.calendar_title(calendar))?)
+        }
+    }
+    let time_zone: Option<str> = match EventKit.time_zone(event) {
+        .None => .None
+        .Some(zone) => {
+            defer objc.end_autoreleased(move zone)
+            .Some(apple.text_of(move apple.Foundation.zone_name(zone))?)
+        }
+    }
+    let id = match apple.optional_text(move EventKit.event_id(event))? {
+        .Some(id) => id
+        .None => apple.text_of(move EventKit.item_id(event))?
+    }
+    let status = EventKit.event_status(event)
+    RawEvent {
+        id
+        calendar_id
+        calendar
+        title: apple.text_of(move EventKit.title(event))?
+        start_unix: apple.unix_of(move EventKit.start(event))?
+        end_unix: apple.unix_of(move EventKit.end(event))?
+        all_day: EventKit.all_day(event)
+        time_zone
+        status: if status == 1 { .Confirmed } else if status == 2 { .Tentative } else if status == 3 { .Cancelled } else { .Unset }
+        free: EventKit.availability(event) == 1
+        location: apple.optional_text(move EventKit.location(event))?
+    }
+}
+
+priv fn calendars_in(store: objc.Retained<Store>) -> Vec<Calendar> needs { EventKit, apple.Foundation, objc.AutoreleasePool } fails { apple.Nothing } {
+    let .Some(found) = EventKit.calendars(store, EVENTS) else { fail apple.Nothing {} }
+    defer objc.end_autoreleased(move found)
+    let calendars: Vec<Calendar> = []
+    for at in 0..EventKit.calendar_count(found) {
+        let calendar = EventKit.calendar_at(found, at)
+        defer objc.end_autoreleased(move calendar)
+        calendars.push(read_calendar(calendar)?)
+    }
+    calendars
+}
+
+priv fn events_in(store: objc.Retained<Store>, from: f64, to: f64) -> Vec<RawEvent> needs { EventKit, apple.Foundation, objc.AutoreleasePool } fails { apple.Nothing } {
+    let start = apple.date_at(from)
+    defer objc.end_autoreleased(move start)
+    let end = apple.date_at(to)
+    defer objc.end_autoreleased(move end)
+    let .Some(predicate) = EventKit.predicate(store, start, end, .None) else { fail apple.Nothing {} }
+    defer objc.end_autoreleased(move predicate)
+    let .Some(found) = EventKit.events(store, predicate) else { fail apple.Nothing {} }
+    defer objc.end_autoreleased(move found)
+    let events: Vec<RawEvent> = []
+    for at in 0..EventKit.event_count(found) {
+        let event = EventKit.event_at(found, at)
+        defer objc.end_autoreleased(move event)
+        events.push(read_event(event)?)
+    }
+    events
+}
+
+// Each read opens a store of its own, so a store made before the user granted access
+// never answers, and no cache outlives one request.
+
+pub fn read_calendars() -> Vec<Calendar> needs { EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } fails { apple.Nothing } {
+    let store = EventKit.new_store(EventKit.store_class())
+    defer objc.release(move store)
+    objc.with_autorelease_pool({ => calendars_in(store)? })
+}
+
+/// Every occurrence that overlaps `from` to `to`, in seconds since 1970.
+pub fn read_events(from: f64, to: f64) -> Vec<RawEvent> needs { EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } fails { apple.Nothing } {
+    let store = EventKit.new_store(EventKit.store_class())
+    defer objc.release(move store)
+    objc.with_autorelease_pool({ => events_in(store, from, to)? })
+}
