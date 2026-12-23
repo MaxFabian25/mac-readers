@@ -2,7 +2,7 @@
 // not say. Each list is complete: a new import, use of Bun or log line fails
 // here until someone adds it to the list, where a reviewer sees it. The
 // statements are in messages-store.test.ts, and messages-reader.test.ts asks the
-// finished program. crates/service/tests/read_only.rs does this for the others.
+// finished program. blood-source.test.ts does this for the others.
 import { expect, test } from "bun:test";
 import * as fs from "node:fs";
 

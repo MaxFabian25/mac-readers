@@ -1,0 +1,20 @@
+Package {
+    name: "rehearsal"
+    entry: "rehearsal.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [
+        Dep { name: "apple", allow_ffi: true }
+        Dep { name: "calendar", allow_ffi: true }
+        Dep { name: "contacts", allow_ffi: true }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "reminders", allow_ffi: true }
+        Dep { name: "service", allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "NSArray", "NSDateComponents", "NSString", "NSTimeZone", "array", "new", "setDay:",
+            "setHour:", "setMinute:", "setMonth:", "setTimeZone:", "setYear:", "setenv",
+            "stringWithCharacters:length:", "timeZoneWithName:", "usleep",
+        ]
+    }
+}

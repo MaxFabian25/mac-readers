@@ -1,0 +1,129 @@
+namespace rehearsal
+
+pub extern service Waits { fn sleep(microseconds: u32) -> i32 = "usleep" }
+
+pub extern service Zones {
+    @objc_class("NSTimeZone") fn zones() -> objc.ObjcClass
+    @objc("timeZoneWithName:") fn named(cls: objc.ObjcClass, name: objc.Id<objc.NsString>) -> Option<objc.Id<apple.NsTimeZone>>
+}
+
+layer Events: calendar.Source needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    fn access() -> service.Access { access() }
+    fn calendars() -> Vec<calendar.Calendar> fails { apple.Nothing } {
+        asked("calendars")
+        answers()?
+        data().calendars.clone()
+    }
+    fn events(from: f64, to: f64) -> Vec<calendar.RawEvent> fails { apple.Nothing } {
+        asked("events $from $to")
+        answers()?
+        let found: Vec<calendar.RawEvent> = []
+        let data = data()
+        for event in move data.events {
+            let Event { id, calendarId, calendar, title, start, end, allDay, timeZone, status, free, location } = move event
+            found.push(calendar.RawEvent {
+                id, calendar_id: calendarId, calendar, title, start_unix: start, end_unix: end, all_day: allDay, time_zone: timeZone
+                status: match status { "confirmed" => .Confirmed, "tentative" => .Tentative, "cancelled" => .Cancelled, _ => .Unset }
+                free, location
+            })
+        }
+        found
+    }
+}
+
+layer NamedZone: calendar.MacZone needs { Zones, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc, std.sys.Fs, std.sys.Env } {
+    fn offset(unix: f64) -> i64 { objc.with_autorelease_pool({ => offset_in(data().zone, unix) }) }
+}
+
+pub fn zone(name: str) -> objc.Id<apple.NsTimeZone> needs { Zones, apple.Foundation, objc.AutoreleasePool } {
+    provide { std.mem.Arena } {
+        let text = try { std.ffi.CStr.from_str(name)? } catch { std.Malformed { .. } => c"GMT" }
+        let .Some(asked) = apple.Foundation.string(apple.Foundation.string_class(), text) else { return apple.mac_zone() }
+        defer objc.end_autoreleased(move asked)
+        let .Some(zone) = Zones.named(Zones.zones(), asked) else { return apple.mac_zone() }
+        zone
+    }
+}
+
+priv fn offset_in(name: str, unix: f64) -> i64 needs { Zones, apple.Foundation, objc.AutoreleasePool } {
+    let zone = zone(name)
+    defer objc.end_autoreleased(move zone)
+    apple.seconds_ahead(zone, unix)
+}
+
+layer Reminders: reminders.Source needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    fn access() -> service.Access { access() }
+    fn fetch(from: Option<f64>, to: Option<f64>) -> reminders.Fetched {
+        asked("reminders ${from ?? 0.0} ${to ?? 0.0}")
+        let data = data()
+        if data.outcome == "timedOut" { return .TimedOut }
+        if data.outcome != "done" { return .Failed }
+        let found: Vec<reminders.RawReminder> = []
+        for one in move data.reminders {
+            let Reminder { id, list, title, notes, due, day, priority, completed } = move one
+            let due: Option<reminders.RawDue> = match due { .Some(unix) => .Some(reminders.RawDue { unix, day }), .None => .None }
+            found.push(reminders.RawReminder { id, list, title, notes, due, priority, completed })
+        }
+        .Done { reminders: found }
+    }
+}
+
+layer Names: contacts.Source needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    fn access() -> service.Access { access() }
+    fn matches(handle: contacts.Handle) -> Vec<contacts.RawName> fails { apple.Nothing } {
+        asked("names ${handle.text()}")
+        answers()?
+        let found: Vec<contacts.RawName> = []
+        for one in data().contacts {
+            if one.handle == handle.text() { for name in one.names { found.push(contacts.RawName { given: name.given.clone(), family: name.family.clone(), organization: name.organization.clone() }) } }
+        }
+        found
+    }
+}
+
+priv fn odd(request: service.Request) -> service.Reply needs { Waits } {
+    match request.path() {
+        "/v1/names" => service.Reply { status: 200, body: "{\"ok\":true}" }
+        "/v1/slow" => { let _ = Waits.sleep(300_000); service.Reply { status: 200, body: "x".repeat(262_144) } }
+        "/v1/big" => service.Reply { status: 200, body: "x".repeat(4_194_304) }
+        "/v1/trap" => { let secret: [u8] = request.url; service.Reply { status: secret[secret.len()].to_u16(), body: "" } }
+        _ => service.Reply.unknown_route(["/v1/names"])
+    }
+}
+
+priv fn run(reader: str) needs {
+    calendar.Source, calendar.MacZone, reminders.Source, contacts.Source, Waits
+    service.Clients, service.LogFile, service.Mac, service.Sockets, std.mem.Arena
+} fails { service.Stop } {
+    if reader == "stranger" {
+        // As if another user started it.
+        let folder = "${service.home()?}/${service.FOLDER_IN_HOME}/run"
+        let _ = service.listen(folder, "$folder/$reader.sock", service.Sockets.user() + 1)?
+    }
+    let inside = service.start(reader)?
+    // macOS refuses other rules to a process that has some.
+    if reader == "twice" { service.enter("(version 1)\n(deny default)\n")? }
+    match reader {
+        "calendar" => service.serve(inside, reader, calendar.routes()) { request => calendar.route(request) }?
+        "reminders" => service.serve(inside, reader, reminders.routes()) { request => reminders.route(request) }?
+        "contacts" => service.serve(inside, reader, contacts.routes()) { request => contacts.route(request) }?
+        _ => service.serve(inside, reader, ["/v1/names", "/v1/slow", "/v1/big", "/v1/trap"]) { request => odd(request) }?
+    }
+}
+
+pub fn main() -> u8 {
+    provide {
+        Events, NamedZone, Reminders, Names, Waits, Zones, apple.Foundation
+        service.Clients, service.LogFile, service.Mac, service.Sockets
+        objc.Runtime, objc.DarwinAutoreleasePool, objc.TryRuntime, objc.ArcRuntime, objc.DarwinArc
+        std.mem.Arena, std.sys.Host
+    } {
+        let reader = std.sys.Env.var("REHEARSE") ?? "odd"
+        if reader == "rules" {
+            say(service.framework_rules(std.sys.Env.var("HOME") ?? ""))
+        } else {
+            try { run(reader)? } catch { service.Stop { reason } => service.log(reader, "will not start: $reason") }
+        }
+        1
+    }
+}

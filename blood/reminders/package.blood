@@ -1,0 +1,25 @@
+Package {
+    name: "reminders"
+    entry: "reminders.main"
+    caps: []
+    deps: [
+        Dep { name: "apple", allow_ffi: true }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "service", allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "EKEventStore", "NSCalendar",
+            "addObject:", "authorizationStatusForEntityType:", "calendar",
+            "calendarItemIdentifier", "calendarWithIdentifier:", "cancelFetchRequest:",
+            "copy", "count", "dateFromComponents:", "day", "dueDateComponents",
+            "fetchRemindersMatchingPredicate:completion:", "hour", "isCompleted", "month",
+            "new", "notes", "objectAtIndex:",
+            "predicateForIncompleteRemindersWithDueDateStarting:ending:calendars:",
+            "priority", "requestFullAccessToRemindersWithCompletion:", "setTimeZone:",
+            "timeZone", "title", "year",
+            "_Block_copy", "objc_release", "objc_retain",
+        ]
+        macos: Link { c_sources: ["info.c"], frameworks: ["EventKit"] }
+    }
+}

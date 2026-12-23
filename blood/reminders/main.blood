@@ -1,0 +1,26 @@
+namespace reminders
+
+layer ThisMac: Source needs { EventKit, apple.Foundation, apple.Waiting, objc.AutoreleasePool, objc.ObjcArc, objc.BlockRuntime } {
+    fn access() -> service.Access { reminders.access() }
+    fn fetch(from: Option<f64>, to: Option<f64>) -> Fetched { read_reminders(from, to, PATIENCE) }
+}
+
+priv fn run() needs { Source, EventKit, service.Clients, service.LogFile, service.Mac, service.Sockets, objc.ObjcArc, objc.BlockRuntime, std.mem.Arena } fails { service.Stop } {
+    let inside = service.start(READER)?
+    let store = EventKit.new_store(EventKit.store_class())
+    defer objc.release(move store)
+    request_access(inside, store)
+    service.serve(inside, READER, routes()) { request => route(request) }?
+}
+
+pub fn main() -> u8 {
+    provide {
+        ThisMac, EventKit, apple.Foundation, apple.Waiting
+        service.Clients, service.LogFile, service.Mac, service.Sockets
+        objc.Runtime, objc.DarwinAutoreleasePool, objc.TryRuntime, objc.ArcRuntime, objc.DarwinArc, objc.BlockSys, objc.DarwinBlockRuntime
+        std.mem.Arena
+    } {
+        try { run()? } catch { service.Stop { reason } => service.log(READER, "will not start: $reason") }
+        1
+    }
+}

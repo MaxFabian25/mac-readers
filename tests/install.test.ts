@@ -10,6 +10,7 @@ import {
   place,
   uninstall,
 } from "../src/install.ts";
+import { VERSION } from "../src/blood.ts";
 import { Protection, Unprotected } from "../src/protection.ts";
 import { ENGINE, labelOf, READERS } from "../src/readers.ts";
 import type { Reader } from "../src/readers.ts";
@@ -28,7 +29,7 @@ useTemporaryHome();
 let built = "";
 const CODE = "0123456789abcdef".repeat(3).slice(0, 40);
 
-/** What `codesign` says of the engine, whose hash the installer hands to Cargo. */
+/** What `codesign` says of the engine, whose hash the installer puts in the gate. */
 const signature = (words: ReadonlyArray<string>) =>
   words.includes("--verbose=3") ? `CDHash=${CODE}\n` : "";
 
@@ -51,6 +52,7 @@ const everything = () =>
 describe("build", () => {
   test("takes the pinned packages and Bun, and signs with the certificate the user names", async () => {
     const ran: Array<string> = [];
+    const written: Array<string> = [];
     await Effect.runPromise(
       build(["calendar", "reminders", "contacts", "messages"], "Made-Up").pipe(
         Effect.provide(
@@ -60,6 +62,21 @@ describe("build", () => {
               exists: () => Effect.succeed(true),
               makeDirectory: () => Effect.void,
               copyFile: () => Effect.void,
+              remove: () => Effect.void,
+              copy: () => Effect.void,
+              readFileString: (path) =>
+                Effect.succeed(
+                  fs.readFileSync(
+                    path.replace("target/blood/source", "blood"),
+                    "utf8",
+                  ),
+                ),
+              writeFileString: (path, text) =>
+                Effect.sync(() => {
+                  written.push(
+                    `${path.replace(/.*\/source\//, "")} ${/CODE: .*/.exec(text)?.[0]}`,
+                  );
+                }),
             }),
           ),
         ),
@@ -67,25 +84,32 @@ describe("build", () => {
     );
     const root = BUILT.replace("/target/mac-readers", "");
     const engine = `${BUILT}/${ENGINE}`;
+    const blood = `${root}/target/blood`;
+    // These settings and no others, because Blood and Apple's compiler obey them.
+    const compiler = `PATH=/usr/bin:/bin HOME=${blood}/home BLOOD_CACHE_DIR=${blood}/packages MACOSX_DEPLOYMENT_TARGET=15.0 ${blood}/${VERSION}/blood`;
     const readerCommands = (reader: Reader, entitlements = "") => [
-      `${reader === "messages" ? `MAC_READERS_ENGINE_CODE=${CODE} ` : ""}cargo build --locked --release -p mac-readers-${reader}`,
+      `${compiler} pkg fetch`,
+      `${compiler} --db ${blood}/store build ${reader}.main -o ${BUILT}/mac-readers-${reader}`,
       `/usr/bin/codesign --force --sign Made-Up --identifier ${labelOf(reader)} --options runtime ${entitlements}${BUILT}/mac-readers-${reader}`,
     ];
     expect(ran).toEqual([
       ...readerCommands(
         "calendar",
-        `--entitlements ${root}/crates/calendar/Entitlements.plist `,
+        `--entitlements ${root}/blood/calendar/Entitlements.plist `,
       ),
       ...readerCommands("reminders"),
       ...readerCommands(
         "contacts",
-        `--entitlements ${root}/crates/contacts/Entitlements.plist `,
+        `--entitlements ${root}/blood/contacts/Entitlements.plist `,
       ),
       `${PINNED_BUN} run --no-env-file ${root}/src/build-messages.ts ${engine}`,
       `/usr/bin/codesign --force --sign Made-Up --identifier ${labelOf("messages")}.engine --options runtime ${engine}`,
       `/usr/bin/codesign -d --verbose=3 ${engine}`,
       ...readerCommands("messages"),
       `${process.execPath} build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile ${BUILT}/mac-readers ${root}/src/main.ts`,
+    ]);
+    expect(written).toEqual([
+      `messages/engine_code.blood CODE: str = "${CODE}"`,
     ]);
   });
 });
@@ -131,6 +155,10 @@ describe("install from tested", () => {
               exists: () => Effect.succeed(true),
               makeDirectory: () => Effect.void,
               copyFile: () => Effect.void,
+              remove: () => Effect.void,
+              copy: () => Effect.void,
+              readFileString: () => Effect.succeed(""),
+              writeFileString: () => Effect.void,
             }),
           ),
         ),
@@ -177,7 +205,7 @@ describe("install from tested", () => {
       ),
     );
     expect(failure).toBe("codesign named no hash. Nothing was installed.");
-    expect(ran.filter((call) => call.includes("cargo"))).toEqual([]);
+    expect(ran.filter((call) => call.includes("messages.main"))).toEqual([]);
   });
 
   test("does not install a Messages reader that lacks a protection", async () => {

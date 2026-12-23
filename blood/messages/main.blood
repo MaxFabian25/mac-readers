@@ -1,0 +1,31 @@
+/// The gate of the Messages reader. It reads nothing itself. It opens the private socket and
+/// starts the engine, which is the Effect program in `src/messages`, as its child, so macOS
+/// lets the engine read what it lets the gate read.
+///
+/// Whoever starts a program chooses its settings, its arguments and the files it has open,
+/// and Bun obeys such settings before any code of the engine runs. So the engine gets none
+/// of the gate's settings and arguments, and of its open files only the log.
+namespace messages
+
+priv fn run() -> str needs { Launch, service.LogFile, service.Mac, service.Sockets, std.mem.Arena } fails { service.Stop } {
+    let home = service.home()?
+    let folder = "$home/${service.FOLDER_IN_HOME}/run"
+    let path = "$folder/messages.sock"
+    let listener = service.listen(folder, path, service.Sockets.user())?
+    let engine = start_engine(home, listener)?
+    let _ = Launch.close(listener)
+    service.enter("(version 1)\n(deny default)\n")?
+    service.log("messages", "listening on $path")
+    // The engine answers once it has the database's path, and ends when this pipe closes,
+    // however the gate ends. If it is gone already, `ended` says why.
+    let database = "$home/$DATABASE_IN_HOME\0"
+    let _ = try { Launch.write(engine.input, database, database.len())? } catch { std.os.Errno { .. } => 0 }
+    try { ended(engine.process)? } catch { std.os.Errno { code } => fail service.Stop { reason: service.error_text(code) } }
+}
+
+pub fn main() -> u8 {
+    provide { Launch, service.LogFile, service.Mac, service.Sockets, std.mem.Arena } {
+        try { service.log("messages", "the engine ended: ${run()?}") } catch { service.Stop { reason } => service.log("messages", "will not start: $reason") }
+        1
+    }
+}

@@ -1,0 +1,15 @@
+namespace service
+
+@derive(Eq, Show, Copy)
+pub enum Access {
+    Granted
+    /// Contacts only: just the contacts the user shared with the reader.
+    Limited
+    /// Refused, restricted by policy, or write-only.
+    Denied
+    NotDetermined
+}
+
+pub fn Access.word(a: Access) -> str {
+    match a { .Granted => "granted", .Limited => "limited", .Denied => "denied", .NotDetermined => "notDetermined" }
+}

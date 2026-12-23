@@ -1,0 +1,192 @@
+namespace reminders
+
+@derive(Copy) pub struct Store {}
+@derive(Copy) pub struct ReminderRef {}
+@derive(Copy) pub struct ListRef {}
+@derive(Copy) pub struct Reminders {}
+@derive(Copy) pub struct Predicate {}
+@derive(Copy) pub struct Components {}
+@derive(Copy) pub struct DayCalendar {}
+@derive(Copy) pub struct Fetch {}
+
+pub extern service EventKit {
+    @objc_class("EKEventStore") fn store_class() -> objc.ObjcClass
+    @objc_class("NSCalendar") fn day_calendar_class() -> objc.ObjcClass
+    @objc("new") fn new_store(cls: objc.ObjcClass) -> objc.Retained<Store>
+    @objc("authorizationStatusForEntityType:") fn status(cls: objc.ObjcClass, kind: u64) -> i64
+    @objc("requestFullAccessToRemindersWithCompletion:") fn request(store: objc.Retained<Store>, block: objc.OnceBlock<fn(bool, Option<std.ffi.Ptr<u8>>)>)
+    @objc("predicateForIncompleteRemindersWithDueDateStarting:ending:calendars:") fn predicate(store: objc.Retained<Store>, from: Option<objc.Id<apple.NsDate>>, to: Option<objc.Id<apple.NsDate>>, every: Option<std.ffi.Ptr<u8>>) -> Option<objc.Id<Predicate>>
+    @objc("fetchRemindersMatchingPredicate:completion:") fn fetch(store: objc.Retained<Store>, predicate: objc.Id<Predicate>, block: objc.OnceBlock<fn(Option<objc.Id<Reminders>>)>) -> Option<objc.Id<Fetch>>
+    @objc("cancelFetchRequest:") fn cancel(store: objc.Retained<Store>, fetch: objc.Id<Fetch>)
+    @objc("addObject:") fn keep(into: apple.Found, found: objc.Id<Reminders>)
+    @objc("count") fn answers(found: apple.Found) -> u64
+    @objc("objectAtIndex:") fn answer_at(found: apple.Found, at: u64) -> objc.Id<Reminders>
+    @objc("count") fn count(reminders: objc.Id<Reminders>) -> u64
+    @objc("objectAtIndex:") fn reminder_at(reminders: objc.Id<Reminders>, at: u64) -> objc.Id<ReminderRef>
+    @objc("calendarItemIdentifier") fn id(reminder: objc.Id<ReminderRef>) -> Option<objc.Id<objc.NsString>>
+    @objc("calendar") fn list(reminder: objc.Id<ReminderRef>) -> Option<objc.Id<ListRef>>
+    @objc("title") fn list_title(list: objc.Id<ListRef>) -> Option<objc.Id<objc.NsString>>
+    @objc("title") fn title(reminder: objc.Id<ReminderRef>) -> Option<objc.Id<objc.NsString>>
+    @objc("notes") fn notes(reminder: objc.Id<ReminderRef>) -> Option<objc.Id<objc.NsString>>
+    @objc("dueDateComponents") fn due(reminder: objc.Id<ReminderRef>) -> Option<objc.Id<Components>>
+    @objc("priority") fn priority(reminder: objc.Id<ReminderRef>) -> u64
+    @objc("isCompleted") fn completed(reminder: objc.Id<ReminderRef>) -> bool
+    @objc("copy") fn copy_of(parts: objc.Id<Components>) -> objc.Retained<Components>
+    @objc("year") fn year(parts: objc.Id<Components>) -> i64
+    @objc("month") fn month(parts: objc.Id<Components>) -> i64
+    @objc("day") fn day(parts: objc.Id<Components>) -> i64
+    @objc("hour") fn hour(parts: objc.Id<Components>) -> i64
+    @objc("timeZone") fn own_zone(parts: objc.Id<Components>) -> Option<objc.Id<apple.NsTimeZone>>
+    @objc("setTimeZone:") fn set_parts_zone(parts: objc.Retained<Components>, zone: objc.Id<apple.NsTimeZone>)
+    @objc("calendarWithIdentifier:") fn day_calendar(cls: objc.ObjcClass, id: objc.Id<objc.NsString>) -> Option<objc.Id<DayCalendar>>
+    @objc("setTimeZone:") fn set_zone(calendar: objc.Id<DayCalendar>, zone: objc.Id<apple.NsTimeZone>)
+    @objc("dateFromComponents:") fn date(calendar: objc.Id<DayCalendar>, parts: objc.Retained<Components>) -> Option<objc.Id<apple.NsDate>>
+    fn retain_store(store: objc.Retained<Store>) -> apple.Found = "objc_retain"
+    fn release_store(store: apple.Found) = "objc_release"
+    @objc_block("once") fn answered(f: |bool, Option<std.ffi.Ptr<u8>>| -> ()) -> objc.OnceBlock<fn(bool, Option<std.ffi.Ptr<u8>>)>
+    @objc_block("once") fn fetched(f: |Option<objc.Id<Reminders>>| -> ()) -> objc.OnceBlock<fn(Option<objc.Id<Reminders>>)>
+}
+
+/// `EKEntityTypeReminder`.
+priv const REMINDERS: u64 = 1
+/// `NSDateComponentUndefined`.
+priv const UNSET: i64 = std.i64.MAX
+
+/// What `EKAuthorizationStatus` lets the reader do.
+pub fn access_of(status: i64) -> service.Access {
+    if status == 3 { .Granted } else if status == 0 { .NotDetermined } else { .Denied }
+}
+
+pub fn access() -> service.Access needs { EventKit } { access_of(EventKit.status(EventKit.store_class(), REMINDERS)) }
+
+priv fn say_answer(granted: bool) needs { service.LogFile } { service.log("reminders", "access granted: $granted") }
+
+/// The first call shows the Allow prompt; later ones answer from the stored choice. The
+/// store stays, because the request needs it.
+pub fn request_access(inside: service.Inside, store: objc.Retained<Store>) needs { EventKit, service.LogFile, objc.BlockRuntime } {
+    let block = EventKit.answered({ (granted, _error) -> () => say_answer(granted) })
+    EventKit.request(store, block)
+    objc.once_block_release(move block)
+}
+
+/// A due time is read in the reminder's own zone, or in `mac_zone` when it has none. A due
+/// date without a time means that day on this Mac.
+pub fn due_of(parts: objc.Id<Components>, mac_zone: objc.Id<apple.NsTimeZone>) -> Option<RawDue> needs { EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } {
+    let all_day = EventKit.hour(parts) == UNSET
+    let own = EventKit.own_zone(parts)
+    let in_mac_zone = match own {
+        .None => true
+        .Some(zone) => { objc.end_autoreleased(move zone); all_day }
+    }
+    let copy = EventKit.copy_of(parts)
+    defer objc.release(move copy)
+    if in_mac_zone { EventKit.set_parts_zone(copy, mac_zone) }
+    // The value of `NSCalendarIdentifierGregorian`.
+    let .Some(name) = apple.Foundation.string(apple.Foundation.string_class(), c"gregorian") else { return .None }
+    defer objc.end_autoreleased(move name)
+    let .Some(calendar) = EventKit.day_calendar(EventKit.day_calendar_class(), name) else { return .None }
+    defer objc.end_autoreleased(move calendar)
+    EventKit.set_zone(calendar, mac_zone)
+    let .Some(date) = EventKit.date(calendar, copy) else { return .None }
+    defer objc.end_autoreleased(move date)
+    let day: Option<str> = if all_day { .Some(written_day(EventKit.year(parts), EventKit.month(parts), EventKit.day(parts))?) } else { .None }
+    .Some(RawDue { unix: apple.Foundation.unix(date), day })
+}
+
+priv fn read_reminder(reminder: objc.Id<ReminderRef>, mac_zone: objc.Id<apple.NsTimeZone>) -> RawReminder needs { EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } fails { apple.Nothing } {
+    let list = match EventKit.list(reminder) {
+        .None => ""
+        .Some(list) => {
+            defer objc.end_autoreleased(move list)
+            apple.text_of(move EventKit.list_title(list))?
+        }
+    }
+    let due: Option<RawDue> = match EventKit.due(reminder) {
+        .None => .None
+        .Some(parts) => {
+            defer objc.end_autoreleased(move parts)
+            due_of(parts, mac_zone)
+        }
+    }
+    RawReminder {
+        id: apple.text_of(move EventKit.id(reminder))?
+        list
+        title: apple.text_of(move EventKit.title(reminder))?
+        notes: apple.optional_text(move EventKit.notes(reminder))?
+        due
+        priority: EventKit.priority(reminder)
+        completed: EventKit.completed(reminder)
+    }
+}
+
+/// `EventKit` hands over nothing when a fetch fails, and an empty list when there are no
+/// reminders.
+pub fn read_all(answer: apple.Answer) -> Vec<RawReminder> needs { EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } fails { apple.Nothing } {
+    let kept = answer.list()
+    if EventKit.answers(kept) == 0 { fail apple.Nothing {} }
+    let found = EventKit.answer_at(kept, 0)
+    defer objc.end_autoreleased(move found)
+    let mac_zone = apple.mac_zone()
+    defer objc.end_autoreleased(move mac_zone)
+    let reminders: Vec<RawReminder> = []
+    for at in 0..EventKit.count(found) {
+        let reminder = EventKit.reminder_at(found, at)
+        defer objc.end_autoreleased(move reminder)
+        reminders.push(read_reminder(reminder, mac_zone)?)
+    }
+    reminders
+}
+
+/// Runs on a thread of `EventKit`'s, perhaps long after the reader stopped waiting. It
+/// touches nothing but the answer and the store that the block kept for its fetch.
+priv fn deliver(given: Option<objc.Id<Reminders>>, answer: apple.Answer, store: apple.Found) needs { EventKit, apple.Waiting } {
+    match given {
+        .Some(found) => EventKit.keep(answer.list(), found)
+        .None => ()
+    }
+    answer.give()
+    EventKit.release_store(store)
+}
+
+pub fn read_reminders(from: Option<f64>, to: Option<f64>, nanoseconds: i64) -> Fetched needs { EventKit, apple.Foundation, apple.Waiting, objc.AutoreleasePool, objc.ObjcArc, objc.BlockRuntime } {
+    objc.with_autorelease_pool({ =>
+        let store = EventKit.new_store(EventKit.store_class())
+        defer objc.release(move store)
+        fetch_in(store, from, to, nanoseconds)
+    })
+}
+
+priv fn fetch_in(store: objc.Retained<Store>, from: Option<f64>, to: Option<f64>, nanoseconds: i64) -> Fetched needs { EventKit, apple.Foundation, apple.Waiting, objc.AutoreleasePool, objc.ObjcArc, objc.BlockRuntime } {
+    let start = date_or_none(from)
+    let end = date_or_none(to)
+    let predicate = EventKit.predicate(store, start, end, .None)
+    end_date(move start)
+    end_date(move end)
+    let .Some(predicate) = predicate else { return .Failed }
+    defer objc.end_autoreleased(move predicate)
+    let answer = apple.Answer.awaited()
+    defer answer.end()
+    let held = answer.for_block()
+    let kept = EventKit.retain_store(store)
+    let block = EventKit.fetched({ (found) -> () => deliver(found, held, kept) })
+    let running = EventKit.fetch(store, predicate, block)
+    objc.once_block_release(move block)
+    let arrived = answer.arrives(nanoseconds)
+    match running {
+        .None => ()
+        .Some(running) => {
+            if !arrived { EventKit.cancel(store, running) }
+            objc.end_autoreleased(move running)
+        }
+    }
+    if !arrived { return .TimedOut }
+    try { Fetched.Done { reminders: read_all(answer)? } } catch { apple.Nothing {} => .Failed }
+}
+
+priv fn date_or_none(unix: Option<f64>) -> Option<objc.Id<apple.NsDate>> needs { apple.Foundation } {
+    match unix { .None => .None, .Some(seconds) => .Some(apple.date_at(seconds)) }
+}
+
+priv fn end_date(move given: Option<objc.Id<apple.NsDate>>) needs { objc.AutoreleasePool } {
+    match given { .None => (), .Some(date) => objc.end_autoreleased(move date) }
+}

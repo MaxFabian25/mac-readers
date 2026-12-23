@@ -1,0 +1,79 @@
+namespace apple
+
+/// Apple gave nothing where its headers promise something, so nothing was read.
+@derive(Eq, Show, Copy)
+pub struct Nothing {}
+
+@derive(Copy) pub struct NsDate {}
+@derive(Copy) pub struct NsTimeZone {}
+
+pub extern service Foundation {
+    @objc_class("NSString") fn string_class() -> objc.ObjcClass
+    @objc_class("NSDate") fn date_class() -> objc.ObjcClass
+    @objc_class("NSTimeZone") fn zone_class() -> objc.ObjcClass
+    @objc("stringWithUTF8String:") fn string(cls: objc.ObjcClass, text: std.ffi.CStr) -> Option<objc.Id<objc.NsString>>
+    @objc("dataUsingEncoding:allowLossyConversion:") fn encoded(text: objc.Id<objc.NsString>, encoding: u64, lossy: bool) -> Option<objc.Id<objc.NsData>>
+    @objc("length") fn length(data: objc.Id<objc.NsData>) -> u64
+    @objc("getBytes:length:") fn copy_bytes(data: objc.Id<objc.NsData>, @ptr mut to: [u8], len: u64)
+    @objc("dateWithTimeIntervalSince1970:") fn date(cls: objc.ObjcClass, unix: f64) -> objc.Id<NsDate>
+    @objc("timeIntervalSince1970") fn unix(date: objc.Id<NsDate>) -> f64
+    @objc("resetSystemTimeZone") fn forget_zone(cls: objc.ObjcClass)
+    @objc("systemTimeZone") fn system_zone(cls: objc.ObjcClass) -> objc.Id<NsTimeZone>
+    @objc("secondsFromGMTForDate:") fn seconds_ahead(zone: objc.Id<NsTimeZone>, at: objc.Id<NsDate>) -> i64
+    @objc("name") fn zone_name(zone: objc.Id<NsTimeZone>) -> Option<objc.Id<objc.NsString>>
+}
+
+/// `NSUTF16LittleEndianStringEncoding`. An `NSString` can hold half of a pair, such as half
+/// an emoji, and for that Foundation gives no UTF-8 at all.
+priv const UTF16: u64 = 0x9400_0100
+
+/// The whole of `text`, also after a zero character. Half of a pair becomes U+FFFD.
+pub fn copied(text: objc.Id<objc.NsString>) -> str needs { Foundation, objc.AutoreleasePool } fails { Nothing } {
+    let .Some(data) = Foundation.encoded(text, UTF16, true) else { fail Nothing {} }
+    defer objc.end_autoreleased(move data)
+    let len = Foundation.length(data)
+    let bytes: Vec<u8> = Vec.filled(len, 0)
+    if len > 0 { Foundation.copy_bytes(data, mut bytes.view_of_mut(), len) }
+    let units: Vec<u16> = []
+    for at in 0..len / 2 { units.push(bytes[2 * at].to_u16() | (bytes[2 * at + 1].to_u16() << 8)) }
+    std.utf16.utf16_to_utf8_lossy(units)
+}
+
+pub fn text_of(move got: Option<objc.Id<objc.NsString>>) -> str needs { Foundation, objc.AutoreleasePool } fails { Nothing } {
+    let .Some(text) = got else { fail Nothing {} }
+    defer objc.end_autoreleased(move text)
+    copied(text)?
+}
+
+pub fn optional_text(move got: Option<objc.Id<objc.NsString>>) -> Option<str> needs { Foundation, objc.AutoreleasePool } fails { Nothing } {
+    let .Some(text) = got else { return .None }
+    defer objc.end_autoreleased(move text)
+    .Some(copied(text)?)
+}
+
+pub fn unix_of(move got: Option<objc.Id<NsDate>>) -> f64 needs { Foundation, objc.AutoreleasePool } fails { Nothing } {
+    let .Some(date) = got else { fail Nothing {} }
+    defer objc.end_autoreleased(move date)
+    Foundation.unix(date)
+}
+
+pub fn date_at(unix: f64) -> objc.Id<NsDate> needs { Foundation } { Foundation.date(Foundation.date_class(), unix) }
+
+/// The Mac's time zone now. Foundation keeps it for the life of the process, and a
+/// reader runs for weeks, so that is dropped first.
+pub fn mac_zone() -> objc.Id<NsTimeZone> needs { Foundation } {
+    Foundation.forget_zone(Foundation.zone_class())
+    Foundation.system_zone(Foundation.zone_class())
+}
+
+pub fn seconds_ahead(zone: objc.Id<NsTimeZone>, unix: f64) -> i64 needs { Foundation, objc.AutoreleasePool } {
+    let at = date_at(unix)
+    defer objc.end_autoreleased(move at)
+    Foundation.seconds_ahead(zone, at)
+}
+
+pub fn mac_offset(unix: f64) -> i64 needs { Foundation, objc.AutoreleasePool } {
+    let zone = mac_zone()
+    defer objc.end_autoreleased(move zone)
+    seconds_ahead(zone, unix)
+}

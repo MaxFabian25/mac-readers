@@ -9,11 +9,49 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { BUILT } from "../src/install.ts";
 import { ENGINE, labelOf } from "../src/readers.ts";
 
-/** Reading lists, texts and dates, which changes nothing. */
+/** Texts and lists, which hold only what the reader has already. The first one is
+ * no call but what Blood prints before the places where a program stopped. */
 const PLAIN = [
-  "countByEnumeratingWithState:objects:count:",
-  "lengthOfBytesUsingEncoding:",
+  "backtrace:",
+  "dataUsingEncoding:allowLossyConversion:",
+  "getBytes:length:",
+  "objectAtIndex:",
 ];
+
+const list = (names: string) => names.trim().split(/\s+/);
+
+/** What Blood's own part of every program uses: memory, threads, and a line about
+ * a mistake. */
+const RUNTIME = list(`
+  _Block_release _NSConcreteStackBlock _NSGetEnviron _Unwind_Resume
+  __objc_personality_v0 __ulock_wait __ulock_wake _exit _tlv_bootstrap atexit
+  bzero calloc dlsym dprintf fflush free getpagesize getpid getppid issetugid
+  madvise malloc memcmp memmove memset mmap mprotect munmap
+  objc_autoreleasePoolPop objc_autoreleasePoolPush objc_begin_catch
+  objc_end_catch objc_msgSend posix_memalign pthread_atfork
+  pthread_is_threaded_np pthread_key_create pthread_self pthread_setspecific
+  raise realloc sched_yield sigaction sigaltstack sigprocmask strlen sysctl
+`);
+
+/** The settings that Blood's own part obeys, whoever starts the program. They
+ * change how it checks its memory, how many threads it may have, and what it
+ * counts or prints about itself. None loads code or opens a file. */
+const SETTINGS = list(`
+  BLOOD_BACKTRACE BLOOD_PROFILE_STATS_FD BLOOD_PROFILE_STATS_PPID BLOOD_RT_GUARD
+  BLOOD_RT_GUARD_QUARANTINE BLOOD_RT_GUARD_UNDERFLOW BLOOD_RT_LOCKDEP
+  BLOOD_RT_NOCACHE BLOOD_RT_SCRUB BLOOD_THREADS
+`);
+
+/** The private socket, the sandbox and the log, which every reader has. */
+const SHARED = `
+  __error acl_free acl_get_link_np bind chmod close connect fcntl getenv geteuid
+  listen lstat memcpy mkdir read realpath sandbox_free_error sandbox_init socket
+  strerror strlcpy unlink write
+`;
+/** Answering on the socket, and letting go of what Apple's frameworks gave. */
+const SERVING = `
+  _Block_copy accept clock_gettime_nsec_np objc_release poll setsockopt
+`;
 
 interface Expected {
   readonly identifier: string;
@@ -24,14 +62,20 @@ interface Expected {
   /** Every Objective-C method that takes an argument. A method without one
    * cannot name anything to save or remove. */
   readonly calls: ReadonlyArray<string>;
-  /** Every other library, for a program that uses no framework. */
-  readonly libraries?: ReadonlyArray<string>;
+  /** Every function and class of macOS, without those in RUNTIME. */
+  readonly imports?: ReadonlyArray<string>;
+  /** Every other library. */
+  readonly libraries: ReadonlyArray<string>;
 }
 
 const EXPECTED: Readonly<Record<string, Expected>> = {
   "mac-readers-calendar": {
     identifier: labelOf("calendar"),
-    frameworks: ["EventKit", "Foundation"],
+    frameworks: ["CoreFoundation", "EventKit", "Foundation"],
+    libraries: ["libSystem.B", "libobjc.A"],
+    imports: list(`${SHARED} ${SERVING}
+      OBJC_CLASS_$_EKEventStore OBJC_CLASS_$_NSDate OBJC_CLASS_$_NSTimeZone
+    `),
     permission: ["NSCalendarsFullAccessUsageDescription"],
     entitlements: ["com.apple.security.personal-information.calendars"],
     calls: [
@@ -48,10 +92,19 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
   "mac-readers-reminders": {
     identifier: labelOf("reminders"),
     frameworks: ["CoreFoundation", "EventKit", "Foundation"],
+    libraries: ["libSystem.B", "libobjc.A"],
+    imports: list(`${SHARED} ${SERVING}
+      OBJC_CLASS_$_EKEventStore OBJC_CLASS_$_NSCalendar OBJC_CLASS_$_NSDate
+      OBJC_CLASS_$_NSMutableArray OBJC_CLASS_$_NSString OBJC_CLASS_$_NSTimeZone
+      dispatch_release dispatch_retain dispatch_semaphore_create
+      dispatch_semaphore_signal dispatch_semaphore_wait dispatch_time objc_retain
+    `),
     permission: ["NSRemindersFullAccessUsageDescription"],
     entitlements: [],
     calls: [
       ...PLAIN,
+      // To a list of the reader's own.
+      "addObject:",
       "authorizationStatusForEntityType:",
       "calendarWithIdentifier:",
       "cancelFetchRequest:",
@@ -62,26 +115,34 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
       "requestFullAccessToRemindersWithCompletion:",
       // On a copy of a date and a calendar that the reader made itself.
       "setTimeZone:",
+      "stringWithUTF8String:",
     ],
   },
   "mac-readers-contacts": {
     identifier: labelOf("contacts"),
-    frameworks: ["Contacts", "Foundation"],
+    frameworks: ["Contacts", "CoreFoundation", "Foundation"],
+    libraries: ["libSystem.B", "libobjc.A"],
+    imports: list(`${SHARED} ${SERVING}
+      OBJC_CLASS_$_CNContact OBJC_CLASS_$_CNContactFetchRequest
+      OBJC_CLASS_$_CNContactStore OBJC_CLASS_$_CNPhoneNumber
+      OBJC_CLASS_$_NSMutableArray OBJC_CLASS_$_NSString
+    `),
     permission: ["NSContactsUsageDescription"],
     entitlements: ["com.apple.security.personal-information.addressbook"],
     calls: [
+      ...PLAIN,
+      // To a list of the reader's own.
+      "addObject:",
       "authorizationStatusForEntityType:",
       "enumerateContactsWithFetchRequest:error:usingBlock:",
-      "initWithBytes:length:encoding:",
       "initWithKeysToFetch:",
-      "initWithObjects:count:",
-      "lengthOfBytesUsingEncoding:",
       "phoneNumberWithStringValue:",
       "predicateForContactsMatchingEmailAddress:",
       "predicateForContactsMatchingPhoneNumber:",
       "requestAccessForEntityType:completionHandler:",
       // On a request that the reader made itself.
       "setPredicate:",
+      "stringWithUTF8String:",
     ],
   },
   // It starts the next one and reads nothing.
@@ -90,16 +151,16 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     frameworks: [],
     permission: [],
     entitlements: [],
+    calls: ["backtrace:"],
     // How it starts the engine: in a sandbox, as the program with the right hash
-    // by macOS's rule, and by its own look at what runs.
-    calls: [
-      "amfi_launch_constraint_set_spawnattr",
-      "csops",
-      "sandbox_free_error",
-      "sandbox_init",
-    ],
-    // Rust's own library names the second one and uses nothing of it here.
-    libraries: ["libSystem.B", "libiconv.2"],
+    // by macOS's rule, and by its own look at what runs. It opens /dev/null.
+    imports: list(`${SHARED}
+      _NSGetExecutablePath amfi_launch_constraint_set_spawnattr chdir csops dup2
+      fork kill open pipe posix_spawn posix_spawn_file_actions_adddup2
+      posix_spawn_file_actions_init posix_spawnattr_init
+      posix_spawnattr_setflags waitpid
+    `),
+    libraries: ["libSystem.B"],
   },
   // It opens a file and calls no Apple framework at all. These libraries are what
   // Bun itself needs. It opens one more when it reads, which is SQLite.
@@ -145,7 +206,8 @@ const program = Effect.gen(function* () {
         );
       }
     };
-    const { frameworks, permission, entitlements, calls, libraries } = expected;
+    const { frameworks, permission, entitlements, calls, imports, libraries } =
+      expected;
     // Without `-a` it leaves out the machine code, where bytes can look like text.
     // It cannot read a program from Bun, and that has no machine code to confuse.
     const strings =
@@ -154,22 +216,21 @@ const program = Effect.gen(function* () {
         : yield* print("/usr/bin/strings", binary);
     const linked = yield* print("/usr/bin/otool", "-L", binary);
     compare("frameworks", found(linked, /\/(\w+)\.framework\//g), frameworks);
-    if (libraries !== undefined) {
-      compare("libraries", found(linked, /\/([^/]+)\.dylib /g), libraries);
-    }
+    compare("libraries", found(linked, /\/([^/]+)\.dylib /g), libraries);
     compare(
       "permissions",
       found(strings, /<key>(\w+UsageDescription)<\/key>/g),
       permission,
     );
-    if (frameworks.length > 0) {
+    if (imports !== undefined) {
       compare("calls", found(strings, /^([a-zA-Z]\w*:(?:\w+:)*)$/gm), calls);
-    } else if (name !== ENGINE) {
-      const imports = yield* print("/usr/bin/nm", "-u", binary);
+      compare("settings", found(strings, /^(BLOOD_\w+)/gm), SETTINGS);
       compare(
-        "calls",
-        found(imports, /^_((?:amfi_|csops|sandbox_)\w*)/gm),
-        calls,
+        "imports",
+        found(yield* print("/usr/bin/nm", "-u", binary), /^_(\S+)$/gm).filter(
+          (one) => !RUNTIME.includes(one),
+        ),
+        imports,
       );
     }
     const signature = yield* print(

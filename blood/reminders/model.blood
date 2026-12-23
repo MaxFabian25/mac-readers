@@ -1,0 +1,84 @@
+namespace reminders
+
+/// For a due date without a time, `unix` is the start of that day on this Mac.
+@derive(Eq, Show)
+pub struct RawDue { pub unix: f64, pub day: Option<str> }
+
+pub struct RawReminder {
+    pub id: str
+    pub list: str
+    pub title: str
+    pub notes: Option<str>
+    pub due: Option<RawDue>
+    pub priority: u64
+    pub completed: bool
+}
+
+@derive(std.Json)
+pub struct Reminder {
+    @std.Json(rename_all: "camelCase") pub id: str
+    pub list: str
+    pub title: str
+    /// An instant in UTC, a day for a due date without a time, or null.
+    pub due: Option<str>
+    pub all_day: bool
+    /// `none`, `high`, `medium` or `low`.
+    pub priority: str
+    pub notes: Option<str>
+}
+
+/// `EventKit` follows RFC 5545: 0 is none, 1 to 4 high, 5 medium and 6 to 9 low.
+pub fn priority_word(value: u64) -> str {
+    if value == 0 || value > 9 { "none" } else if value < 5 { "high" } else if value == 5 { "medium" } else { "low" }
+}
+
+pub fn written_day(year: i64, month: i64, day: i64) -> Option<str> {
+    if year < 0 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31 { return .None }
+    let date = try { std.time.date(year.to_i32(), std.time.Month.check(month.to_u8())?, std.time.Day.check(day.to_u8())?)? } catch { std.Malformed { .. } => return .None }
+    .Some(std.time.format_date(date))
+}
+
+priv struct Kept { at: Option<service.Instant>, raw: RawReminder }
+
+priv fn holds(window: service.Window, due: Option<service.Instant>) -> bool {
+    let .Some(at) = due else { return window.from is .None && window.to is .None }
+    let started = match window.from { .Some(from) => from <= at, .None => true }
+    let open = match window.to { .Some(to) => at < to, .None => true }
+    started && open
+}
+
+priv fn order(a: Kept, b: Kept) -> Ordering {
+    let due = match (a.at, b.at) {
+        (.Some(first), .Some(second)) => first.cmp(second)
+        (.Some(_), .None) => Ordering.Less
+        (.None, .Some(_)) => Ordering.Greater
+        (.None, .None) => Ordering.Equal
+    }
+    if due is .Equal { a.raw.title.cmp(b.raw.title) } else { due }
+}
+
+priv fn written(move kept: Kept) -> Reminder {
+    let Kept { at, raw } = move kept
+    let RawReminder { id, list, title, notes, due, priority, .. } = move raw
+    let day: Option<str> = if at is .Some(_) { match due { .Some(due) => due.day.clone(), .None => .None } } else { .None }
+    let all_day = day is .Some(_)
+    Reminder {
+        id, list, title, all_day
+        due: if at is .Some(at) { if all_day { day } else { .Some(at.iso()) } } else { .None }
+        priority: priority_word(priority)
+        notes: service.unless_blank(move notes)
+    }
+}
+
+/// The served reminders: the open ones in `window`, in the order they are due.
+pub fn served(move found: Vec<RawReminder>, window: service.Window) -> Vec<Reminder> {
+    let kept: Vec<Kept> = []
+    for raw in move found {
+        let at: Option<service.Instant> = match raw.due { .Some(due) => service.Instant.from_unix(due.unix), .None => .None }
+        if !raw.completed && holds(window, at) { kept.push(Kept { at, raw }) }
+    }
+    kept.sort_by { a, b => order(a, b) }
+    let reminders: Vec<Reminder> = []
+    for one in move kept { reminders.push(written(move one)) }
+    reminders
+}

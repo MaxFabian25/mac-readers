@@ -1,0 +1,60 @@
+namespace service
+
+@derive(Eq, Show)
+pub struct Refused { pub detail: str }
+
+/// Splits `text` at the first `mark`, which is one byte long. Without one, the second part is empty.
+pub fn halves(text: str, mark: str) -> (str, str) {
+    let at = text.find(mark) ?? text.len()
+    (text[0..at].clone(), if at < text.len() { text[at + 1..text.len()].clone() } else { "" })
+}
+
+/// Decodes `%XX`. A bare `+` stays a plus sign, because offsets and phone numbers use
+/// it. Gives nothing for a broken escape, or for bytes that are no text.
+pub fn percent_decode(raw: str) -> Option<str> {
+    let from: [u8] = raw
+    let bytes: Vec<u8> = []
+    let at: u64 = 0
+    while at < from.len() {
+        if from[at] == 37 {
+            if at + 2 >= from.len() { return .None }
+            let high = hex(from[at + 1])?
+            let low = hex(from[at + 2])?
+            bytes.push(high * 16 + low)
+            at = at + 3
+        } else {
+            bytes.push(from[at])
+            at = at + 1
+        }
+    }
+    try { .Some(std.text.from_utf8(bytes)?) } catch { std.Malformed { .. } => .None }
+}
+
+priv fn hex(digit: u8) -> Option<u8> {
+    if !std.text.is_ascii_hexdigit(digit) { return .None }
+    .Some(if digit <= 57 { digit - 48 } else { std.text.ascii_lower(digit) - 87 })
+}
+
+/// The `key=value` pairs of a query string, still encoded.
+pub fn pairs(query: str) -> Vec<(str, str)> {
+    let found: Vec<(str, str)> = []
+    for pair in query.split("&") { if !pair.is_empty() { found.push(halves(pair, "=")) } }
+    found
+}
+
+@derive(Eq, Show, Copy)
+pub struct Window { pub from: Option<Instant>, pub to: Option<Instant> }
+
+pub fn Window.parse(query: str) -> Window fails { Refused } {
+    let window = Window { from: .None, to: .None }
+    for (key, value) in pairs(query) {
+        if key != "from" && key != "to" { fail Refused { detail: "unknown query parameter `$key`; only `from` and `to` are accepted" } }
+        let instant: Option<Instant> = match percent_decode(value) { .Some(text) => Instant.parse(text), .None => .None }
+        let .Some(instant) = instant else { fail Refused { detail: "`$key` is not an RFC 3339 timestamp with an offset, such as 2026-12-10T00:00:00Z" } }
+        let before = if key == "from" { window.from } else { window.to }
+        if before is .Some(_) { fail Refused { detail: "query parameter `$key` appears more than once" } }
+        if key == "from" { window.from = .Some(instant) } else { window.to = .Some(instant) }
+    }
+    if window.from is .Some(from) { if window.to is .Some(to) { if from >= to { fail Refused { detail: "`from` must be before `to`" } } } }
+    window
+}

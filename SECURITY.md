@@ -47,10 +47,12 @@ The readers are signed so that macOS doesn't load another program's code into th
 
 The Messages reader is two programs. Bun obeys the settings of whoever starts it before any code of a program made with it runs, so such a program must not hold a permission:
 
-- `mac-readers-messages` is a small program in Rust. It holds the permission, reads nothing and starts the other one, which macOS then lets read what the first may read. It passes on no setting, no argument and no open file but the log.
+- `mac-readers-messages` is a small program in Blood. It holds the permission, reads nothing and starts the other one, which macOS then lets read what the first may read. It passes on no setting, no argument and no open file but the log.
 - `mac-readers-messages-engine` is made with Bun and reads the messages. It is in the sandbox before its first instruction. The first program holds its hash. macOS starts no other program in its place, also with `--sign`, and the first program looks for itself and ends any other one. Started without the first program, it has no permission.
 
-This needs macOS 14.4 or later, and System Integrity Protection too: while that is off, macOS checks no hash and only the first program does. Before the installer puts a new Messages reader in place, it tries this with a made-up database, and it installs nothing if one part fails. It leaves out three things: the permission itself, whether an open file is passed on, and which of the two ended a wrong program. The tests in this repository check the last two. Each installation leaves one macOS crash report named after the engine, because the installer starts a wrong program on purpose. The report holds nothing from your messages.
+Blood's own part of each reader obeys a few settings as well. They change how it checks its memory, how many threads it may have, and what it counts or prints about itself. None makes it load code or open a file, and a check lists them all.
+
+The hash needs System Integrity Protection too: while that is off, macOS checks no hash and only the first program does. Before the installer puts a new Messages reader in place, it tries this with a made-up database, and it installs nothing if one part fails. It leaves out three things: the permission itself, whether an open file is passed on, and which of the two ended a wrong program. The tests in this repository check the last two. Each installation leaves one macOS crash report named after the engine, because the installer starts a wrong program on purpose. The report holds nothing from your messages.
 
 A program that runs under your account can replace a reader's socket with its own. It gets no permission and none of your data that way, but your agent would take its answers for yours. mac-readers doesn't notice this.
 
@@ -58,7 +60,7 @@ A program that runs under your account can replace a reader's socket with its ow
 
 Three layers stand behind the promise that it only reads:
 
-1. **The code.** Tests list every call that the readers make to Apple's frameworks, and every statement that the Messages reader gives its database. One more fails a test. The Messages reader also tells SQLite to refuse every statement that does more than read.
+1. **The code.** Tests list every call that the readers make to Apple's frameworks and to macOS, and every statement that the Messages reader gives its database. One more fails a test. The compiler refuses a call that isn't on the list. The Messages reader also tells SQLite to refuse every statement that does more than read.
 2. **The built programs.** A check lists the frameworks, calls and permissions in each finished program. For the Messages reader, a test also starts the finished program and asks macOS what it may do: with files, with other programs, on the network and with each service that macOS lists at that moment.
 3. **macOS.** Each reader puts itself in a sandbox, which macOS enforces, before it reads anything. If macOS refuses the sandbox, the reader stops.
 
@@ -80,11 +82,11 @@ Two things stay open for those three readers:
 
 ### The code that you download
 
-The readers are built on your Mac from this repository and from Rust packages whose versions and checksums are in `Cargo.lock`. The Messages reader also holds Effect and parts of Bun, whose versions and checksums are in `bun.lock`. The command is built from Effect with the Bun that is on your Mac. Nothing is downloaded after the installation, and mac-readers doesn't update itself.
+The readers are built on your Mac from this repository. The first build downloads the Blood compiler from its project on GitHub, and `src/blood.ts` holds the version and the checksum that it must have. It also downloads the part of the same project that calls Apple's frameworks, and `blood/package.lock` holds its commit and checksum. A compiler can put anything into the programs that it builds, so by installing the readers you trust that project. The Messages reader also holds Effect and parts of Bun, whose versions and checksums are in `bun.lock`. The command is built from Effect with the Bun that is on your Mac. Nothing is downloaded after the installation, and mac-readers doesn't update itself.
 
 ## What ends up in a log
 
-Each reader writes a log in `~/.mac-readers/logs`, in a folder that only your account can open. A line holds the route and whether it worked, such as `messages: GET /v1/texts 200`. A request for anything else is only called an unknown request. No line that mac-readers writes holds what was read or which person or time was asked about. Apple's frameworks can add lines of their own to the same file, and mac-readers has no say in those. The command that your agent runs writes no log.
+Each reader writes a log in `~/.mac-readers/logs`, in a folder that only your account can open. A line holds the route and whether it worked, such as `messages: GET /v1/texts 200`. A request for anything else is only called an unknown request. No line that mac-readers writes holds what was read or which person or time was asked about. When a mistake ends a reader, the line names the place in the code. Apple's frameworks can add lines of their own to the same file, and mac-readers has no say in those. The command that your agent runs writes no log.
 
 ## Check it yourself
 

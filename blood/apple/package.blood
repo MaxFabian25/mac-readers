@@ -1,0 +1,18 @@
+Package {
+    name: "apple"
+    caps: []
+    deps: [Dep { name: "objc", source: .Blood, allow_ffi: true }]
+    ffi: Ffi {
+        symbols: [
+            "NSDate", "NSMutableArray", "NSString", "NSTimeZone",
+            "dataUsingEncoding:allowLossyConversion:", "dateWithTimeIntervalSince1970:",
+            "getBytes:length:", "length", "name", "new", "resetSystemTimeZone",
+            "secondsFromGMTForDate:", "stringWithUTF8String:", "systemTimeZone",
+            "timeIntervalSince1970",
+            "dispatch_release", "dispatch_retain", "dispatch_semaphore_create",
+            "dispatch_semaphore_signal", "dispatch_semaphore_wait", "dispatch_time",
+            "objc_release", "objc_retain",
+        ]
+        macos: Link { frameworks: ["Foundation"] }
+    }
+}

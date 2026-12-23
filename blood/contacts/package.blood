@@ -1,0 +1,24 @@
+Package {
+    name: "contacts"
+    entry: "contacts.main"
+    caps: []
+    deps: [
+        Dep { name: "apple", allow_ffi: true }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "service", allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "CNContact", "CNContactFetchRequest", "CNContactStore", "CNPhoneNumber",
+            "addObject:", "alloc", "authorizationStatusForEntityType:", "count",
+            "enumerateContactsWithFetchRequest:error:usingBlock:", "familyName",
+            "givenName", "initWithKeysToFetch:", "new", "objectAtIndex:",
+            "organizationName", "phoneNumberWithStringValue:",
+            "predicateForContactsMatchingEmailAddress:",
+            "predicateForContactsMatchingPhoneNumber:",
+            "requestAccessForEntityType:completionHandler:", "setPredicate:",
+            "_Block_copy",
+        ]
+        macos: Link { c_sources: ["info.c"], frameworks: ["Contacts"] }
+    }
+}

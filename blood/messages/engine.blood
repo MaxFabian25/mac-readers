@@ -1,0 +1,185 @@
+namespace messages
+
+pub extern service Launch {
+    fn this_program(@ptr mut path: [u8], mut len: u32) -> i32 = "_NSGetExecutablePath"
+    fn pipe(@ptr mut ends: [i32]) -> i32 fails { std.os.Errno } = "pipe"
+    fn fork() -> i32 fails { std.os.Errno } = "fork"
+    fn control(fd: i32, what: i32, ...value: i32) -> i32 fails { std.os.Errno } = "fcntl"
+    fn put(from: i32, to: i32) -> i32 fails { std.os.Errno } = "dup2"
+    fn open(path: std.ffi.CStr, how: i32, ...mode: i32) -> i32 fails { std.os.Errno } = "open"
+    fn go_to(folder: std.ffi.CStr) -> i32 fails { std.os.Errno } = "chdir"
+    fn read(fd: i32, @ptr mut to: [u8], len: u64) -> i64 fails { std.os.Errno } = "read"
+    fn write(fd: i32, @ptr from: [u8], len: u64) -> i64 fails { std.os.Errno } = "write"
+    fn close(fd: i32) -> i32 = "close"
+    fn end(process: i32, signal: i32) -> i32 = "kill"
+    fn wait(process: i32, mut status: i32, how: i32) -> i32 fails { std.os.Errno } = "waitpid"
+    fn exit(code: i32) = "_exit"
+    fn attributes(mut attributes: u64) -> i32 = "posix_spawnattr_init"
+    fn set_flags(mut attributes: u64, flags: i16) -> i32 = "posix_spawnattr_setflags"
+    /// Behind Apple's `Process.launchRequirement`, from macOS 14.4.
+    fn require(mut attributes: u64, @ptr requirement: [u8], len: u64) -> i32 = "amfi_launch_constraint_set_spawnattr"
+    fn files(mut files: u64) -> i32 = "posix_spawn_file_actions_init"
+    fn give(mut files: u64, from: i32, to: i32) -> i32 = "posix_spawn_file_actions_adddup2"
+    fn spawn(process: Option<std.ffi.Ptr<u8>>, program: std.ffi.CStr, mut files: u64, mut attributes: u64, @ptr arguments: [u64], @ptr settings: [u64]) -> i32 = "posix_spawn"
+    fn ask(process: i32, what: u32, @ptr mut answer: [u8], len: u64) -> i32 = "csops"
+}
+
+/// Opening it needs Full Disk Access, which would let the process read Mail, Safari and
+/// every other file too, so the sandbox allows this one file.
+pub const DATABASE_IN_HOME: str = "Library/Messages/chat.db"
+
+priv const NAME: str = "mac-readers-messages-engine"
+/// Where the engine finds the socket and the log. `src/messages/gate.ts` names the same
+/// numbers.
+priv const SOCKET: i32 = 3
+priv const LOG: i32 = 4
+
+/// `POSIX_SPAWN_SETEXEC` and `POSIX_SPAWN_CLOEXEC_DEFAULT` in `<spawn.h>`: turn this
+/// process into the program, and close every file that is not named.
+priv const FLAGS: i16 = 0x4040
+/// `CS_OPS_CDHASH` in `<sys/codesign.h>`: the hash of a process's program.
+priv const CODE_OF: u32 = 5
+
+priv const EPERM: i32 = 1
+priv const EINTR: i32 = 4
+
+priv fn code() -> Vec<u8> fails { service.Stop } {
+    if CODE.len() != 40 { fail cannot_start("this gate was built without its engine") }
+    try { std.text.from_hex(CODE)? } catch { std.Malformed { .. } => fail cannot_start("this gate was built without its engine") }
+}
+
+priv fn cannot_start(why: str) -> service.Stop { service.Stop { reason: "cannot start the engine: $why" } }
+
+/// The rule for macOS: start no program but the one with this hash. Around the hash is
+/// what Apple's `codesign` and `LightweightCodeRequirements` write.
+pub fn only(code: [u8]) -> Vec<u8> {
+    let before: [u8; 51] = [
+        0x70, 0x50, 0x02, 0x01, 0x01, 0xB0, 0x4B, 0x30, 0x09, 0x0C, 0x04, 0x63, 0x63, 0x61, 0x74, 0x02, 0x01
+        0x00, 0x30, 0x09, 0x0C, 0x04, 0x63, 0x6F, 0x6D, 0x70, 0x02, 0x01, 0x01, 0x30, 0x28, 0x0C, 0x04, 0x72
+        0x65, 0x71, 0x73, 0xB0, 0x20, 0x30, 0x1E, 0x0C, 0x06, 0x63, 0x64, 0x68, 0x61, 0x73, 0x68, 0x04, 0x14
+    ]
+    let after: [u8; 11] = [0x30, 0x09, 0x0C, 0x04, 0x76, 0x65, 0x72, 0x73, 0x02, 0x01, 0x01]
+    let rule = std.bytes.Bytes.new()
+    rule.push_bytes(before)
+    rule.push_bytes(code)
+    rule.push_bytes(after)
+    (move rule).into_vec()
+}
+
+/// Whether `process` runs the program with this hash, whatever is in its file by now.
+/// macOS does not apply its own rule while System Integrity Protection is off.
+priv fn runs(process: i32, code: [u8]) -> bool needs { Launch } {
+    let found: [u8; 20] = [0; 20]
+    Launch.ask(process, CODE_OF, mut found, 20) == 0 && found[0..20] == code
+}
+
+/// The rules for reading the one database, and what macOS and Bun need to start: this
+/// program, the list of folders at the top of the disk, and facts about the hardware.
+pub fn engine_rules(home: str, program: str) -> str {
+    let rules = service.database_rules("$home/$DATABASE_IN_HOME")
+    rules.push("(allow process-exec*${service.filter("literal", program)})\n(allow file-read-data (literal \"/\"))\n(allow sysctl-read (sysctl-name-prefix \"hw.\"))\n")
+    rules
+}
+
+/// Gives macOS's error, because `POSIX_SPAWN_SETEXEC` returns only when it failed.
+priv fn become_engine(program: str, requirement: [u8], socket: i32) -> i32 needs { Launch, std.mem.Arena } fails { service.Stop } {
+    let arguments: [u64; 2] = [service.c_text(NAME)?.as_ptr(), 0]
+    let settings: [u64; 1] = [0]
+    let attributes: u64 = 0
+    let files: u64 = 0
+    let steps: [i32; 9] = [
+        Launch.attributes(mut attributes)
+        Launch.set_flags(mut attributes, FLAGS)
+        Launch.require(mut attributes, requirement, requirement.len())
+        Launch.files(mut files)
+        Launch.give(mut files, 0, 0)
+        Launch.give(mut files, socket, SOCKET)
+        Launch.give(mut files, 2, LOG)
+        // What Bun itself prints goes nowhere.
+        Launch.give(mut files, 1, 1)
+        Launch.give(mut files, 1, 2)
+    ]
+    for step in steps { if step != 0 { return step } }
+    Launch.spawn(.None, service.c_text(program)?, mut files, mut attributes, arguments, settings)
+}
+
+priv fn in_child(home: str, program: str, requirement: [u8], socket: i32, input: i32) -> i32 needs { Launch, service.LogFile, service.Mac, std.mem.Arena } {
+    try {
+        // Out of the way of the numbers that the engine expects. `F_DUPFD` leaves the copy
+        // open, because macOS would close it before it renumbers the files.
+        let far = Launch.control(socket, 0, 10)?
+        let _ = Launch.put(input, 0)?
+        let nowhere = Launch.open(c"/dev/null", 1, 0)?
+        let _ = Launch.put(nowhere, 1)?
+        let _ = Launch.go_to(c"/")?
+        service.enter(engine_rules(home, program))?
+        become_engine(program, requirement, far)?
+    } catch {
+        std.os.Errno { code } => code
+        service.Stop { reason } => { service.log("messages", "will not start: $reason"); EPERM }
+    }
+}
+
+/// A pipe that closes in every program that this one starts.
+priv fn new_pipe() -> (i32, i32) needs { Launch } fails { std.os.Errno } {
+    let ends: [i32; 2] = [0; 2]
+    let _ = Launch.pipe(mut ends)?
+    for end in ends { let _ = Launch.control(end, 2, 1)? }
+    (ends[0], ends[1])
+}
+
+priv fn beside() -> str needs { Launch, service.Mac, std.mem.Arena } fails { service.Stop } {
+    let named: [u8; 1024] = [0; 1024]
+    let len: u32 = 1024
+    if Launch.this_program(mut named, mut len) != 0 { fail cannot_start("cannot find this program") }
+    let .Some(mine) = service.real_path(service.text_before_zero(named))? else { fail cannot_start("cannot find this program") }
+    "${mine[0..mine.rfind("/") ?? 0]}/$NAME"
+}
+
+@derive(Copy) pub struct Engine { pub process: i32, pub input: i32 }
+
+pub fn start_engine(home: str, listener: i32) -> Engine needs { Launch, service.LogFile, service.Mac, service.Sockets, std.mem.Arena } fails { service.Stop } {
+    let code = code()?
+    let requirement = only(code)
+    let program = beside()?
+    try {
+        let (input, to_engine) = new_pipe()?
+        // `F_SETNOSIGPIPE`: writing to an engine that is gone gives an error and does not
+        // end the gate, which then says why the engine ended.
+        let _ = Launch.control(to_engine, 73, 1)?
+        let (failed, failure) = new_pipe()?
+        let process = Launch.fork()?
+        if process == 0 {
+            let error = in_child(home, program, requirement, listener, input)
+            let _ = Launch.write(failure, [error.to_u8()], 1)?
+            Launch.exit(1)
+        }
+        let _ = Launch.close(input)
+        let _ = Launch.close(failure)
+        // It closes when the engine has taken over, and when the child has ended.
+        let error: [u8; 1] = [0]
+        let told = Launch.read(failed, mut error, 1)?
+        let _ = Launch.close(failed)
+        if told == 0 && runs(process, code) { return Engine { process, input: to_engine } }
+        // `SIGKILL`.
+        let _ = Launch.end(process, 9)
+        let _ = ended(process)?
+        fail cannot_start(if told == 1 { service.error_text(error[0].to_i32()) } else { "another program is in its place" })
+    } catch { std.os.Errno { code } => fail cannot_start(service.error_text(code)), _ => ? }
+}
+
+priv const SIGNALS: [str; 32] = [
+    "", "SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGTRAP", "SIGABRT", "SIGEMT", "SIGFPE", "SIGKILL", "SIGBUS"
+    "SIGSEGV", "SIGSYS", "SIGPIPE", "SIGALRM", "SIGTERM", "SIGURG", "SIGSTOP", "SIGTSTP", "SIGCONT", "SIGCHLD"
+    "SIGTTIN", "SIGTTOU", "SIGIO", "SIGXCPU", "SIGXFSZ", "SIGVTALRM", "SIGPROF", "SIGWINCH", "SIGINFO", "SIGUSR1", "SIGUSR2"
+]
+
+pub fn ended(process: i32) -> str needs { Launch } fails { std.os.Errno } {
+    let status: i32 = 0
+    while true {
+        try { let _ = Launch.wait(process, mut status, 0)?; break } catch { std.os.Errno { code } => if code != EINTR { fail std.os.Errno { code } } }
+    }
+    let signal = status & 127
+    if signal == 0 { return "exit status: ${status >> 8 & 255}" }
+    if signal < 32 { "signal: $signal (${SIGNALS[signal.to_u64()]})" } else { "signal: $signal" }
+}

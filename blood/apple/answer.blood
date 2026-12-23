@@ -1,0 +1,55 @@
+/// Apple can run a block long after the wait for it is over, or never. So an [[Answer]]
+/// holds no value of this program, only two objects that Apple counts the users of: a list
+/// for what the block found, and a signal. The last user of an object frees it.
+namespace apple
+
+@repr(transparent) @derive(Copy) pub struct Found { priv raw: u64 }
+@repr(transparent) @derive(Copy) pub struct Signal { priv raw: u64 }
+
+/// What a block needs to answer. It can be copied into the block, which must hand it to
+/// [[Answer.give]] once.
+@derive(Copy) pub struct Answer { priv found: Found, priv done: Signal }
+
+pub extern service Waiting {
+    @objc_class("NSMutableArray") fn list_class() -> objc.ObjcClass
+    @objc("new") fn new_list(cls: objc.ObjcClass) -> Found
+    fn retain_list(found: Found) -> Found = "objc_retain"
+    fn release_list(found: Found) = "objc_release"
+    fn new_signal(count: i64) -> Signal = "dispatch_semaphore_create"
+    fn retain_signal(signal: Signal) = "dispatch_retain"
+    fn release_signal(signal: Signal) = "dispatch_release"
+    fn signal(signal: Signal) -> i64 = "dispatch_semaphore_signal"
+    fn wait(signal: Signal, until: u64) -> i64 = "dispatch_semaphore_wait"
+    fn after(from: u64, nanoseconds: i64) -> u64 = "dispatch_time"
+}
+
+/// The caller must end it with [[Answer.end]].
+pub fn Answer.awaited() -> Answer needs { Waiting } {
+    Answer { found: Waiting.new_list(Waiting.list_class()), done: Waiting.new_signal(0) }
+}
+
+/// The same answer for a block, which keeps both objects until the block has given it.
+pub fn Answer.for_block(a: Answer) -> Answer needs { Waiting } {
+    let _ = Waiting.retain_list(a.found)
+    Waiting.retain_signal(a.done)
+    a
+}
+
+/// Where the block puts what it found, before it calls [[Answer.give]].
+pub fn Answer.list(a: Answer) -> Found { a.found }
+
+pub fn Answer.give(a: Answer) needs { Waiting } {
+    let _ = Waiting.signal(a.done)
+    Answer.end(a)
+}
+
+pub fn Answer.end(a: Answer) needs { Waiting } {
+    Waiting.release_list(a.found)
+    Waiting.release_signal(a.done)
+}
+
+/// Waits at most `nanoseconds`, and says whether the block has answered. Only then may
+/// the caller look into the list.
+pub fn Answer.arrives(a: Answer, nanoseconds: i64) -> bool needs { Waiting } {
+    Waiting.wait(a.done, Waiting.after(0, nanoseconds)) == 0
+}

@@ -1,4 +1,4 @@
-// The engine of the Messages reader. The gate in crates/messages starts it in
+// The engine of the Messages reader. The gate in blood/messages starts it in
 // the sandbox, which macOS enforces from before its first instruction, and hands
 // it the socket and the database's path.
 import "./no-words.ts";

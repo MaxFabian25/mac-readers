@@ -3,9 +3,11 @@
 // name, fails. The unchanged copy must pass every check first and last.
 // All of them: bun run check faults
 // Those with some words in their label: bun scripts/plant-faults.ts WORDS
+import { availableParallelism } from "node:os";
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Console, Effect, FileSystem, Schema, Stdio, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { blood, VERSION } from "../src/blood.ts";
 
 const ROOT = `${import.meta.dir}/..`;
 
@@ -15,9 +17,10 @@ interface Check {
   readonly commands: ReadonlyArray<string>;
   readonly failed: RegExp;
 }
-const rust = (reader: string, file: string, name: string): Check => ({
-  commands: [`cargo test -q -p mac-readers-${reader} --test ${file}`],
-  failed: new RegExp(`^    ${name}$`, "m"),
+/** A Blood test, by the start of its name. */
+const bloodTest = (name: string): Check => ({
+  commands: ["bun --no-env-file src/blood.ts test rehearsal"],
+  failed: new RegExp(`fail .*assert failed in .*rehearsal\\.${name}`),
 });
 const bun = (file: string, name: string): Check => ({
   commands: [`bun --no-env-file test tests/${file}.test.ts`],
@@ -31,6 +34,14 @@ const finished = (name: string, file = "messages-reader"): Check => ({
   ],
   failed: bun(file, name).failed,
 });
+/** The same for a test that starts the readers' parts on made-up data. */
+const rehearsed = (file: string, name: string): Check => ({
+  commands: [
+    "bun --no-env-file scripts/build-rehearsal.ts",
+    ...bun(file, name).commands,
+  ],
+  failed: bun(file, name).failed,
+});
 const binaries = (name: string): Check => ({
   commands: [
     "bun --no-env-file src/main.ts build",
@@ -39,11 +50,14 @@ const binaries = (name: string): Check => ({
   failed: new RegExp(`${name}: not on the list`),
 });
 
-interface Plant {
-  readonly label: string;
+interface Edit {
   readonly file: string;
   readonly from: string;
   readonly to: string;
+}
+interface Plant {
+  readonly label: string;
+  readonly edits: ReadonlyArray<Edit>;
   readonly check: Check;
 }
 
@@ -53,59 +67,94 @@ const plant = (
   from: string,
   to: string,
   check: Check,
-): Plant => ({ label, file, from, to, check });
+  ...more: ReadonlyArray<Edit>
+): Plant => ({ label, edits: [{ file, from, to }, ...more], check });
 
-const compiles = (reader: string, error: string): Check => ({
-  commands: [`cargo check -q -p mac-readers-${reader}`],
-  failed: new RegExp(`^error.*${error}`, "m"),
+/** The compiler refuses it. */
+const refused = (reader: string, error: string): Check => ({
+  commands: [
+    `bun --no-env-file src/blood.ts build ${reader}.main -o ../target/refused`,
+  ],
+  failed: new RegExp(error),
 });
 
-const CALLS = "the_files_that_reach_personal_data_make_only_the_listed_calls";
+const CALLS = "each part makes only the listed calls to macOS and Apple";
+const OPENS = "the calls that could open more name what they open";
+const LOGS = "the log lines are the listed ones";
+/** Both ask macOS, one about a running reader and one by trying. */
+const SANDBOX =
+  "(a running reader reaches Apple's services|the rules refuse real attempts too)";
 /** What the installer asks before it puts a Messages reader in place. */
 const PROBE = "holds every protection that the installer asks for";
-const GATE = "crates/messages/src/engine.rs";
-const SAVE = [
-  "crates/calendar/src/eventkit.rs",
-  ".map(|calendar| calendar_of(&calendar))",
-  ".map(|calendar| { let _ = unsafe { new_store().saveCalendar_commit_error(&calendar, true) }; calendar_of(&calendar) })",
-] as const;
+const GATE = "blood/messages/engine.blood";
+/** The name alone adds no call, and the call alone does not build. */
+const SAVE = {
+  file: "blood/calendar/package.blood",
+  from: '"requestFullAccessToEventsWithCompletion:", "source",',
+  to: '"requestFullAccessToEventsWithCompletion:", "saveCalendar:commit:error:", "source",',
+};
+const SAVING = [
+  {
+    file: "blood/calendar/eventkit.blood",
+    from: '    @objc("count") fn event_count(',
+    to: '    @objc("saveCalendar:commit:error:") fn save(store: objc.Retained<Store>, calendar: objc.Id<CalendarRef>, commit: bool, error: Option<std.ffi.Ptr<u8>>) -> bool\n    @objc("count") fn event_count(',
+  },
+  {
+    file: "blood/calendar/eventkit.blood",
+    from: "        calendars.push(read_calendar(calendar)?)\n",
+    to: "        let _ = EventKit.save(store, calendar, true, .None)\n        calendars.push(read_calendar(calendar)?)\n",
+  },
+];
 
 const PLANTS: ReadonlyArray<Plant> = [
   // It only reads.
   plant(
     "a call that saves a calendar, in the source",
-    ...SAVE,
-    rust("service", "read_only", CALLS),
+    SAVE.file,
+    SAVE.from,
+    SAVE.to,
+    bun("blood-source", CALLS),
   ),
   plant(
     "a call that saves a calendar, in the program",
-    ...SAVE,
+    SAVE.file,
+    SAVE.from,
+    SAVE.to,
     binaries("calendar: calls"),
+    ...SAVING,
   ),
+  {
+    label: "a call that saves a calendar and is on no list",
+    edits: SAVING,
+    check: refused("calendar", "cannot resolve native inputs"),
+  },
   plant(
     "a call that completes a reminder",
-    "crates/reminders/src/eventkit.rs",
-    "completed: reminder.isCompleted(),",
-    "completed: { reminder.setCompleted(true); reminder.isCompleted() },",
-    rust("service", "read_only", CALLS),
+    "blood/reminders/package.blood",
+    '"setTimeZone:",',
+    '"setCompleted:", "setTimeZone:",',
+    bun("blood-source", CALLS),
   ),
   plant(
     "a contact's phone numbers are read too",
-    "crates/contacts/src/contacts_kit.rs",
-    "given: contact.givenName().to_string(),",
-    "given: { let _ = contact.phoneNumbers(); contact.givenName().to_string() },",
-    rust("service", "read_only", CALLS),
+    "blood/contacts/package.blood",
+    '"organizationName", ',
+    '"organizationName", "phoneNumbers", ',
+    bun("blood-source", CALLS),
+  ),
+  plant(
+    "a reader leaves the checks of the compiler",
+    "blood/calendar/model.blood",
+    "pub struct Calendar {",
+    'priv fn slot(at: u64) -> u8 = @intrinsic("rt_load_u8")\npub struct Calendar {',
+    bun("blood-source", "no file leaves the checks of the compiler"),
   ),
   plant(
     "a lookup by number doesn't ask for the numbers",
-    "crates/contacts/src/contacts_kit.rs",
-    "Handle::Phone(_) => CNContactPhoneNumbersKey,",
-    "Handle::Phone(_) => CNContactEmailAddressesKey,",
-    rust(
-      "contacts",
-      "routes",
-      "a_lookup_asks_for_the_field_that_macos_compares",
-    ),
+    "blood/contacts/contacts_kit.blood",
+    '.Phone { .. } => "phoneNumbers"',
+    '.Phone { .. } => "emailAddresses"',
+    bloodTest("a lookup asks for the field that macOS compares"),
   ),
   plant(
     "the Messages database is opened for writing",
@@ -158,14 +207,10 @@ const PLANTS: ReadonlyArray<Plant> = [
   ),
   plant(
     "a reader answers POST",
-    "crates/service/src/http.rs",
-    'if method != "GET" {',
-    'if method != "GET" && method != "POST" {',
-    rust(
-      "calendar",
-      "routes",
-      "bad_windows_paths_methods_and_hosts_are_refused_unread",
-    ),
+    "blood/service/reply.blood",
+    'if request.method != "GET" {',
+    'if request.method != "GET" && request.method != "POST" {',
+    rehearsed("readers-routes", "refuses another method, host or path unread"),
   ),
   plant(
     "an agent is offered a tool that writes",
@@ -177,18 +222,14 @@ const PLANTS: ReadonlyArray<Plant> = [
   // One permission each.
   plant(
     "Calendar asks for Contacts too, in the source",
-    "crates/calendar/Info.plist",
+    "blood/calendar/Info.plist",
     "<key>NSCalendarsFullAccessUsageDescription</key>",
     "<key>NSContactsUsageDescription</key>\n\t<string>x</string>\n\t<key>NSCalendarsFullAccessUsageDescription</key>",
-    rust(
-      "service",
-      "read_only",
-      "each_reader_names_at_most_its_one_permission",
-    ),
+    bun("blood-source", "each reader names at most its one permission"),
   ),
   plant(
     "Calendar asks for Contacts too, in the program",
-    "crates/calendar/Info.plist",
+    "blood/calendar/Info.plist",
     "<key>NSCalendarsFullAccessUsageDescription</key>",
     "<key>NSContactsUsageDescription</key>\n\t<string>x</string>\n\t<key>NSCalendarsFullAccessUsageDescription</key>",
     binaries("calendar: permissions"),
@@ -214,48 +255,44 @@ const PLANTS: ReadonlyArray<Plant> = [
     ),
   ),
   plant(
-    "the gate of the Messages reader reads a file",
-    "crates/messages/src/main.rs",
-    "    drop(listener);\n",
-    '    drop(listener);\n    let _ = std::fs::read(home.join("Library/Mail"));\n',
-    rust(
-      "service",
-      "read_only",
-      "the_gate_of_the_messages_reader_uses_only_the_listed_names",
-    ),
+    "the gate of the Messages reader opens a file",
+    GATE,
+    '        let _ = Launch.go_to(c"/")?\n',
+    '        let _ = Launch.go_to(c"/")?\n        let _ = Launch.open(c"/etc/hosts", 0, 0)?\n',
+    bun("blood-source", OPENS),
+  ),
+  plant(
+    "the gate of the Messages reader may reach files through Blood",
+    "blood/messages/package.blood",
+    "caps: []",
+    "caps: [.Fs]",
+    bun("blood-source", CALLS),
   ),
   // The Messages reader runs nobody else's code.
   ...[
     [
-      "gets the settings that the reader was started with",
-      "                    settings.as_ptr(),\n",
-      "                    if true { (*libc::_NSGetEnviron()).cast_const() } else { settings.as_ptr() },\n",
+      "gets a setting",
+      "    let settings: [u64; 1] = [0]\n",
+      '    let settings: [u64; 2] = [service.c_text("MADE_UP=1")?.as_ptr(), 0]\n',
     ],
     [
       "runs outside the sandbox",
-      "enter(Engine(program.clone()), home.clone())",
-      "Ok::<(), String>(())",
+      "        service.enter(engine_rules(home, program))?\n",
+      "",
     ],
-    [
-      "may ask one more service of macOS",
-      '(allow file-read-data (literal \\"/\\"))\n',
-      '(allow file-read-data (literal \\"/\\"))\n(allow mach-lookup (global-name \\"com.apple.pasteboard.1\\"))\n',
-    ],
-    [
-      "may start programs",
-      '(allow file-read-data (literal \\"/\\"))\n',
-      '(allow file-read-data (literal \\"/\\"))\n(allow process-fork process-exec*)\n',
-    ],
-    [
-      "may reach the network",
-      '(allow file-read-data (literal \\"/\\"))\n',
-      '(allow file-read-data (literal \\"/\\"))\n(allow network*)\n',
-    ],
-    [
-      "may see the name and size of every file",
-      '(allow file-read-data (literal \\"/\\"))\n',
-      '(allow file-read-data (literal \\"/\\"))\n(allow file-read-metadata)\n',
-    ],
+    ...[
+      [
+        "may ask one more service of macOS",
+        '(allow mach-lookup (global-name \\"com.apple.pasteboard.1\\"))',
+      ],
+      ["may start programs", "(allow process-fork process-exec*)"],
+      ["may reach the network", "(allow network*)"],
+      ["may see the name and size of every file", "(allow file-read-metadata)"],
+    ].map(([what = "", rule = ""]) => [
+      what,
+      "\\n(allow sysctl-read",
+      `\\n${rule}\\n(allow sysctl-read`,
+    ]),
   ].map(([what = "", from = "", to = ""]) =>
     plant(`the engine ${what}`, GATE, from, to, finished(PROBE)),
   ),
@@ -264,35 +301,35 @@ const PLANTS: ReadonlyArray<Plant> = [
   plant(
     "macOS gets no rule for the engine",
     GATE,
-    "            amfi_launch_constraint_set_spawnattr(\n",
-    "            (|_, _: *const c_void, _| 0)(\n",
-    binaries("mac-readers-messages: calls"),
+    "        Launch.require(mut attributes, requirement, requirement.len())\n",
+    "        0\n",
+    binaries("mac-readers-messages: imports"),
   ),
   plant(
     "the gate takes any program for its engine",
     GATE,
-    "if code_of(&engine).as_ref() == Some(code) {",
-    "if code_of(&engine).is_some() && !code.is_empty() {",
+    "Launch.ask(process, CODE_OF, mut found, 20) == 0 && found[0..20] == code",
+    "Launch.ask(process, CODE_OF, mut found, 20) < 99",
     finished(PROBE),
   ),
   plant(
     "the gate keeps its permission in use",
-    "crates/messages/src/main.rs",
-    "    enter(Nothing, home.clone()).map_err(|error| error.to_string())?;\n",
+    "blood/messages/main.blood",
+    '    service.enter("(version 1)\\n(deny default)\\n")?\n',
     "",
     finished(PROBE),
   ),
   ...[
     [
       "gets the files that the reader was started with",
-      "FLAGS: c_short = 0x4040;",
-      "FLAGS: c_short = 0x0040;",
+      "FLAGS: i16 = 0x4040",
+      "FLAGS: i16 = 0x0040",
       "hands its engine no argument, setting or open file of its own",
     ],
     [
       "goes on when macOS refuses its sandbox",
-      "io::Error::from_raw_os_error(libc::EPERM)\n            })?;",
-      "io::Error::from_raw_os_error(libc::EPERM)\n            })\n            .ok();",
+      "        service.enter(engine_rules(home, program))?\n",
+      "        try { service.enter(engine_rules(home, program))? } catch { service.Stop { .. } => () }\n",
       "does not start when macOS refuses its sandbox",
     ],
   ].map(([what = "", from = "", to = "", name = ""]) =>
@@ -337,7 +374,7 @@ const PLANTS: ReadonlyArray<Plant> = [
 ];
 
 const sign`,
-      `: ["--entitlements", \`\${ROOT}/crates/contacts/Entitlements.plist\`]),
+      `: ["--entitlements", \`\${ROOT}/blood/contacts/Entitlements.plist\`]),
 ];
 
 const sign`,
@@ -369,26 +406,26 @@ const sign`,
   ...[
     [
       "a folder open to the group",
-      "mode & 0o077 != 0",
-      "mode & 0o007 != 0",
+      "(found.mode & 0o077) != 0",
+      "(found.mode & 0o007) != 0",
       "stays closed when other users may open the folder",
     ],
     [
       "a folder with an access control list",
-      "has_acl(folder)? {",
-      "has_acl(folder)? && mode == 0 {",
+      "if has_access_list(folder)? {",
+      "if has_access_list(folder)? && found.mode == 0 {",
       "stays closed when the folder has an access control list",
     ],
     [
       "a socket open to others",
-      "Permissions::from_mode(0o600)",
-      "Permissions::from_mode(0o666)",
+      "c_text(path)?, 0o600)",
+      "c_text(path)?, 0o666)",
       "opens in a new private folder, and only there",
     ],
   ].map(([what = "", from = "", to = "", name = ""]) =>
     plant(
       `the Messages reader accepts ${what}`,
-      "crates/messages/src/socket.rs",
+      "blood/service/socket.blood",
       from,
       to,
       finished(name, "messages-socket"),
@@ -396,57 +433,41 @@ const sign`,
   ),
   plant(
     "the Messages reader listens on a network port too",
-    "crates/messages/src/main.rs",
-    "    drop(listener);\n",
-    '    drop(listener);\n    let _port = std::net::TcpListener::bind("127.0.0.1:0");\n',
+    "blood/messages/main.blood",
+    "    let _ = Launch.close(listener)\n",
+    "    let _ = Launch.close(listener)\n    try { let _ = service.Sockets.listen(service.Sockets.socket(2, 1, 0)?, 1)? } catch { std.os.Errno { .. } => () }\n",
     finished("listens on its socket and nowhere else"),
   ),
   plant(
-    "a folder open to the group is accepted",
-    "crates/service/src/socket.rs",
-    "if mode & 0o077 != 0 {",
-    "if mode & 0o007 != 0 {",
-    rust("service", "socket", "a_folder_other_users_may_open_is_refused"),
-  ),
-  plant(
-    "a folder with an access control list is accepted",
-    "crates/service/src/socket.rs",
-    "if has_acl(folder)? {",
-    "if has_acl(folder)? && mode == 0 {",
-    rust(
-      "service",
-      "socket",
-      "a_folder_with_an_access_control_list_is_refused",
-    ),
+    "a folder of another user is accepted",
+    "blood/service/socket.blood",
+    "if found.owner != user {",
+    "if found.owner == 0 {",
+    rehearsed("readers-service", "stays closed in a folder of another user"),
   ),
   plant(
     "the socket is open to others",
-    "crates/service/src/socket.rs",
-    "Permissions::from_mode(0o600)",
-    "Permissions::from_mode(0o666)",
-    rust(
-      "service",
-      "socket",
-      "a_first_start_makes_a_private_folder_and_serves_on_the_socket_only",
+    "blood/service/socket.blood",
+    "c_text(path)?, 0o600)",
+    "c_text(path)?, 0o666)",
+    rehearsed(
+      "readers-service",
+      "opens in a new private folder and is the only one",
     ),
   ),
   plant(
     "the reader listens on a network port, in the source",
-    "crates/service/src/socket.rs",
-    "Server::from_listener(listener, None)",
-    'drop(listener);\n    Server::http("127.0.0.1:0")',
-    rust("service", "read_only", "only_the_listed_files_leave_plain_rust"),
+    "blood/service/socket.blood",
+    "Sockets.socket(1, 1, 0)",
+    "Sockets.socket(2, 1, 0)",
+    bun("blood-source", OPENS),
   ),
   plant(
     "a web page's host name is accepted",
-    "crates/service/src/http.rs",
-    "if !host.is_some_and(is_loopback_host) {",
-    "if host.is_none() && !host.is_some_and(is_loopback_host) {",
-    rust(
-      "calendar",
-      "routes",
-      "bad_windows_paths_methods_and_hosts_are_refused_unread",
-    ),
+    "blood/service/reply.blood",
+    "if !local {",
+    "if request.host is .None {",
+    rehearsed("readers-routes", "refuses another method, host or path unread"),
   ),
   plant(
     "install leaves the folder open",
@@ -470,111 +491,103 @@ const sign`,
     ],
     [
       "proxy scripts through",
-      '(deny mach-lookup (global-name-prefix "com.apple.cfnetwork."))\n',
+      '    (deny mach-lookup (global-name-prefix "com.apple.cfnetwork."))\n',
       "",
     ],
     [
       "nobody reach Reminders",
       '(xpc-service-name-regex #"."))\n',
-      '(xpc-service-name-regex #"."))\n(deny mach-lookup (global-name "com.apple.remindd"))\n',
+      '(xpc-service-name-regex #"."))\n    (deny mach-lookup (global-name "com.apple.remindd"))\n',
     ],
     [
       "nobody reach Calendar",
       '(xpc-service-name-regex #"."))\n',
-      '(xpc-service-name-regex #"."))\n(deny mach-lookup (global-name "com.apple.calaccessd.xpc"))\n',
+      '(xpc-service-name-regex #"."))\n    (deny mach-lookup (global-name "com.apple.calaccessd.xpc"))\n',
     ],
     [
       "nobody reach Contacts",
       '(xpc-service-name-regex #"."))\n',
-      '(xpc-service-name-regex #"."))\n(deny mach-lookup (global-name-prefix "com.apple.contactsd."))\n',
+      '(xpc-service-name-regex #"."))\n    (deny mach-lookup (global-name-prefix "com.apple.contactsd."))\n',
     ],
     [
       "nobody read the frameworks' folders",
-      'format!("{FRAMEWORKS}(allow file-write*{writable})\\n")',
-      'format!("{FRAMEWORKS}(allow file-write*{writable})(deny file-read*{writable})\\n")',
+      '"$FRAMEWORKS(allow file-write*$writable)\\n"',
+      '"$FRAMEWORKS(allow file-write*$writable)(deny file-read*$writable)\\n"',
     ],
     ...["Application Support", "Caches", "Containers", "Preferences"].map(
       (folder) => [
         `Library/${folder} be written`,
-        '    "Library/Calendars",\n',
-        `    "Library/${folder}",\n`,
+        '"$home/Library/Calendars"',
+        `"$home/Library/${folder}"`,
       ],
     ),
     [
       "macOS download for a reader",
-      '(deny mach-lookup (global-name-prefix "com.apple.nsurlsessiond"))\n',
+      '    (deny mach-lookup (global-name-prefix "com.apple.nsurlsessiond"))\n',
       "",
     ],
     [
       "names be looked up",
-      '(deny mach-lookup (global-name "com.apple.dnssd.service"))\n',
+      '    (deny mach-lookup (global-name "com.apple.dnssd.service"))\n',
       "",
     ],
     [
       "the clipboard through",
-      '(deny mach-lookup (global-name-prefix "com.apple.pasteboard"))\n',
+      '    (deny mach-lookup (global-name-prefix "com.apple.pasteboard"))\n',
       "",
     ],
     [
       "helper programs start",
-      '(deny mach-lookup (xpc-service-name-regex #"."))\n',
+      '    (deny mach-lookup (xpc-service-name-regex #"."))\n',
       "",
     ],
     [
       "the network through in a later rule",
       '(xpc-service-name-regex #"."))\n',
-      '(xpc-service-name-regex #"."))\n(allow network*)\n',
+      '(xpc-service-name-regex #"."))\n    (allow network*)\n',
     ],
     [
       "programs start in a later rule",
       '(xpc-service-name-regex #"."))\n',
-      '(xpc-service-name-regex #"."))\n(allow process-fork process-exec*)\n',
+      '(xpc-service-name-regex #"."))\n    (allow process-fork process-exec*)\n',
     ],
   ].map(([what = "", from = "", to = ""]) =>
     plant(
       `the sandbox lets ${what}`,
-      "crates/service/src/sandbox.rs",
+      "blood/service/sandbox.blood",
       from,
       to,
-      rust(
-        "service",
-        "sandbox",
-        "a_reader_of_apples_frameworks_cannot_reach_out",
-      ),
+      rehearsed("readers-sandbox", SANDBOX),
     ),
   ),
   ...[
     [
       "read every attachment",
-      "(allow file-read*{database}{wal}{shm})",
-      '(allow file-read*{database}{wal}{shm} (regex #\\"/Library/Messages/Attachments\\"))',
+      "(allow file-read*$database$wal$shm)",
+      '(allow file-read*$database$wal$shm (regex #\\"/Library/Messages/Attachments\\"))',
     ],
     [
       "write the write-ahead log",
-      "(allow file-write-data{shm})",
-      "(allow file-write-data{shm}{wal})",
+      "(allow file-write-data$shm)",
+      "(allow file-write-data$shm$wal)",
     ],
     [
       "make files",
-      "(allow file-write-data{shm})",
-      "(allow file-write-data{shm})\n(allow file-write-create)",
+      "(allow file-write-data$shm)",
+      "(allow file-write-data$shm)\\n(allow file-write-create)",
     ],
     [
       "end other programs",
-      "(allow file-write-data{shm})",
-      "(allow file-write-data{shm})\n(allow signal)",
+      "(allow file-write-data$shm)",
+      "(allow file-write-data$shm)\\n(allow signal)",
     ],
   ].map(([what = "", from = "", to = ""]) =>
     plant(
       `Messages may ${what}`,
-      "crates/service/src/sandbox.rs",
+      "blood/service/sandbox.blood",
       from,
       to,
-      rust(
-        "service",
-        "sandbox",
-        "the_reader_of_one_database_reaches_nothing_else",
-      ),
+      finished(PROBE),
     ),
   ),
   plant(
@@ -586,39 +599,50 @@ const sign`,
   ),
   plant(
     "a reader never enters its sandbox",
-    "crates/service/src/sandbox.rs",
-    "if unsafe { sandbox_init(rules.as_ptr(), 0, &raw mut error) } == 0 {",
+    "blood/service/sandbox.blood",
+    "if Mac.sandbox_init(c_text(rules)?, 0, mut error) == 0 {",
     "if !rules.is_empty() {",
-    rust(
-      "service",
-      "sandbox",
-      "a_reader_of_apples_frameworks_cannot_reach_out",
-    ),
+    rehearsed("readers-sandbox", SANDBOX),
   ),
   plant(
     "a reader goes on when macOS refuses its sandbox",
-    "crates/service/src/sandbox.rs",
-    "&raw mut error) } == 0 {",
-    "&raw mut error) } < 99 {",
-    rust(
-      "service",
-      "sandbox",
-      "rules_that_macos_refuses_are_an_error_and_not_an_open_door",
+    "blood/service/sandbox.blood",
+    "0, mut error) == 0 {",
+    "0, mut error) < 99 {",
+    rehearsed(
+      "readers-sandbox",
+      "rules that macOS refuses are an error and not an open door",
     ),
   ),
   plant(
     "a reader opens its socket without a sandbox",
-    "crates/calendar/src/main.rs",
-    "match start(READER, Frameworks) {",
-    'match mac_readers_service::socket::listen(std::path::Path::new("/"), 0)\n        .map_err(|_| ExitCode::FAILURE)\n        .and_then(|server| start(READER, Frameworks).map(|(_, inside)| (server, inside)))\n    {',
-    rust("service", "read_only", "only_the_listed_files_leave_plain_rust"),
+    "blood/calendar/main.blood",
+    "    let inside = service.start(READER)?\n",
+    '    let _ = service.listen("/made-up", "/made-up/socket", 0)?\n    let inside = service.start(READER)?\n',
+    bun(
+      "blood-source",
+      "only the listed files name calls, listen or enter the sandbox",
+    ),
   ),
-  plant(
-    "Calendar asks for its permission before it enters the sandbox",
-    "crates/calendar/src/main.rs",
-    "    let (server, inside) =",
-    "    EventKitSource::new(&inside).request_access();\n    let (server, inside) =",
-    compiles("calendar", "cannot find value `inside`"),
+  ...[
+    [
+      "asks for its permission before it enters the sandbox",
+      "    request_access(inside, EventKit.new_store(EventKit.store_class()))\n    let inside = service.start(READER)?\n",
+      "unbound_name: inside",
+    ],
+    [
+      "makes its own proof that it is in the sandbox",
+      "    let inside = service.Inside { listener: 3 }\n",
+      "privacy_violation: priv struct literal",
+    ],
+  ].map(([what = "", to = "", error = ""]) =>
+    plant(
+      `Calendar ${what}`,
+      "blood/calendar/main.blood",
+      "    let inside = service.start(READER)?\n",
+      to,
+      refused("calendar", error),
+    ),
   ),
   plant(
     "a debugger can attach to a reader, by its signature",
@@ -637,46 +661,52 @@ const sign`,
   // Nothing that was read reaches a log.
   plant(
     "a reply in the log, in the source",
-    "crates/service/src/http.rs",
-    'eprintln!("{reader}: GET {path} {}", reply.status);',
-    'eprintln!("{reader}: GET {path} {}", reply.body);',
-    rust("service", "read_only", "the_log_lines_are_the_listed_ones"),
+    "blood/service/serve.blood",
+    'log(reader, "GET $path ${reply.status}")',
+    'log(reader, "GET $path ${reply.body}")',
+    bun("blood-source", LOGS),
+  ),
+  plant(
+    "a title in the log, by another call",
+    "blood/calendar/eventkit.blood",
+    "    let status = EventKit.event_status(event)\n",
+    "    let _ = try { service.Clients.send(2, id, id.len())? } catch { std.os.Errno { .. } => 0 }\n    let status = EventKit.event_status(event)\n",
+    bun("blood-source", "only the listed calls write"),
+  ),
+  plant(
+    "a title in the log, where C has a comment",
+    "blood/calendar/eventkit.blood",
+    "    let status = EventKit.event_status(event)\n",
+    '    let _ = "/*"\n    service.log("calendar", id)\n    let _ = "*/"\n    let status = EventKit.event_status(event)\n',
+    bun("blood-source", LOGS),
   ),
   ...[
     [
       "a reply",
-      'eprintln!("{reader}: GET {path} {}", reply.status);',
-      'eprintln!("{reader}: GET {path} {} {}", reply.status, reply.body);',
+      'log(reader, "GET $path ${reply.status}")',
+      'log(reader, "GET $path ${reply.status} ${reply.body}")',
     ],
     [
       "a query",
-      'eprintln!("{reader}: GET {path} {}", reply.status);',
-      'eprintln!("{reader}: GET {url} {}", reply.status);',
+      'log(reader, "GET $path ${reply.status}")',
+      'log(reader, "GET ${request.url} ${reply.status}")',
     ],
     [
       "an unknown path",
-      'if method == "GET" && routes.contains(&path) {',
-      'if method == "GET" {',
+      'if request.method == "GET" && routes.contains(path) {',
+      'if request.method == "GET" {',
     ],
   ].map(([what = "", from = "", to = ""]) =>
     plant(
       `${what} in the log`,
-      "crates/service/src/http.rs",
+      "blood/service/serve.blood",
       from,
       to,
-      rust(
-        "service",
-        "http_log",
-        "the_log_holds_known_paths_and_nothing_else_of_a_request",
+      rehearsed(
+        "readers-service",
+        "logs known paths and nothing else of a request",
       ),
     ),
-  ),
-  plant(
-    "a crash's message in the log",
-    "crates/service/src/panic.rs",
-    'None => eprintln!("{reader}: panicked"),\n    }));',
-    'None => eprintln!("{reader}: panicked"),\n    }));\n    let _ = std::panic::take_hook();',
-    rust("service", "panic", "a_panic_message_never_reaches_the_log"),
   ),
   ...[
     [
@@ -713,8 +743,8 @@ const sign`,
   plant(
     "Bun's own words about a crash in the log",
     GATE,
-    "adddup2(&raw mut files, 1, 2),",
-    "adddup2(&raw mut files, 2, 2),",
+    "Launch.give(mut files, 1, 2)",
+    "Launch.give(mut files, 2, 2)",
     finished("the Messages reader reports no crash to anyone", "crash"),
   ),
   plant(
@@ -734,95 +764,75 @@ const sign`,
   ),
   plant(
     "a failed lookup looks like an unknown name",
-    "crates/contacts/src/routes.rs",
-    "source.matches(handle)?",
-    "source.matches(handle).unwrap_or_default()",
-    rust(
-      "contacts",
-      "routes",
-      "a_failed_lookup_is_an_error_and_not_an_unknown_name",
+    "blood/contacts/routes.blood",
+    "name_of(Source.matches(handle)?)",
+    "name_of(try { Source.matches(handle)? } catch { apple.Nothing {} => [] })",
+    rehearsed(
+      "readers-routes",
+      "that fail are an error and not an unknown name",
     ),
   ),
   plant(
     "no list from Reminders looks like an empty one",
-    "crates/reminders/src/eventkit.rs",
-    "let found = found?.iter();",
-    "let none = NSArray::new();\n        let found = found.unwrap_or(&none).iter();",
-    rust(
-      "reminders",
-      "eventkit",
-      "no_list_is_a_failure_and_an_empty_list_is_not",
-    ),
+    "blood/reminders/eventkit.blood",
+    "if EventKit.answers(kept) == 0 { fail apple.Nothing {} }",
+    "if EventKit.answers(kept) == 0 { return [] }",
+    bloodTest("no list from Reminders is a failure and an empty list is not"),
   ),
-  plant(
-    "Calendar takes every refusal for a yes",
-    "crates/calendar/src/eventkit.rs",
-    "_ => Access::Denied,",
-    "_ => Access::Granted,",
-    rust("calendar", "model", "only_full_access_lets_the_reader_read"),
-  ),
-  plant(
-    "Reminders takes every refusal for a yes",
-    "crates/reminders/src/eventkit.rs",
-    "_ => Access::Denied,",
-    "_ => Access::Granted,",
-    rust("reminders", "eventkit", "only_full_access_lets_the_reader_read"),
-  ),
-  plant(
-    "Contacts takes every refusal for a yes",
-    "crates/contacts/src/contacts_kit.rs",
-    "_ => Access::Denied,",
-    "_ => Access::Granted,",
-    rust(
-      "contacts",
-      "routes",
-      "only_full_or_limited_access_lets_the_reader_read",
+  ...[
+    ["Calendar", "calendar/eventkit", "Calendar and Reminders read"],
+    ["Reminders", "reminders/eventkit", "Calendar and Reminders read"],
+    ["Contacts", "contacts/contacts_kit", "Contacts read"],
+  ].map(([reader = "", file = "", name = ""]) =>
+    plant(
+      `${reader} takes every refusal for a yes`,
+      `blood/${file}.blood`,
+      "{ .NotDetermined } else { .Denied }",
+      "{ .NotDetermined } else { .Granted }",
+      bloodTest(`only full .*access lets ${name}`),
     ),
   ),
   ...[
     [
       "says that all is well when Calendar does not answer",
-      "if access == Access::Granted && source.calendars().is_empty()",
-      "if access == Access::Denied && source.calendars().is_empty()",
+      "if access is .Granted && Source.calendars()?.is_empty()",
+      "if access is .Denied && Source.calendars()?.is_empty()",
     ],
     [
       "calls the week free when Calendar does not answer",
-      "if events.is_empty() && source.calendars().is_empty() {",
-      "if events.len() == 999 {",
+      "    if events.is_empty() && Source.calendars()?.is_empty() { return no_calendars() }\n",
+      "",
     ],
   ].map(([what = "", from = "", to = ""]) =>
     plant(
       `a reader ${what}`,
-      "crates/calendar/src/routes.rs",
+      "blood/calendar/routes.blood",
       from,
       to,
-      rust(
-        "calendar",
-        "routes",
-        "a_calendar_that_does_not_answer_is_an_error_and_not_a_free_week",
+      rehearsed(
+        "readers-routes",
+        "that does not answer is an error and not a free week",
       ),
     ),
   ),
   plant(
     "the health check of Reminders only asks for the permission",
-    "crates/reminders/src/routes.rs",
-    '"/v1/health" if access == Access::Granted => {',
-    '"/v1/health" if access == Access::Limited => {',
-    rust(
-      "reminders",
-      "routes",
-      "a_fetch_that_hangs_fails_or_answers_twice_never_looks_empty",
+    "blood/reminders/routes.blood",
+    "    if access is .Granted {\n",
+    "    if access is .Limited {\n",
+    rehearsed(
+      "readers-routes",
+      "that fail or never come do not look like an empty list",
     ),
   ),
   plant(
     "the health check of Contacts only asks for the permission",
-    "crates/contacts/src/routes.rs",
-    '"/v1/health" if allowed && source',
-    '"/v1/health" if false && source',
-    rust(
-      "contacts",
-      "routes",
-      "health_looks_up_nobodys_number_and_says_when_contacts_fails",
+    "blood/contacts/routes.blood",
+    "    if allowed { let _ =",
+    "    if false { let _ =",
+    rehearsed(
+      "readers-routes",
+      "are asked for nobody's number to see whether they answer",
     ),
   ),
   plant(
@@ -858,14 +868,40 @@ const sign`,
   ),
   plant(
     "a client that does not read holds up the others",
-    "crates/service/src/http.rs",
-    'could not send the reply: {error}");\n            }\n        });',
-    'could not send the reply: {error}");\n            }\n        })\n        .join();',
-    rust(
-      "service",
-      "http_log",
-      "a_client_that_does_not_read_its_reply_holds_up_nobody",
+    "blood/service/serve.blood",
+    "        do_not_wait(fd)?\n",
+    "        let _ = Sockets.control(fd, 4, 0)?\n",
+    rehearsed(
+      "readers-service",
+      "lets nobody wait for a client that does not read or finish",
     ),
+  ),
+  plant(
+    "a reply is cut as text",
+    "blood/service/serve.blood",
+    "    let whole: [u8] = client.reply\n",
+    "    let whole = client.reply\n",
+    rehearsed(
+      "readers-service",
+      "sends a long reply whole when a cut falls inside a letter",
+    ),
+    {
+      file: "blood/service/serve.blood",
+      from: "    let rest = whole[",
+      to: "    let rest: [u8] = whole[",
+    },
+  ),
+  plant(
+    "half an emoji in a title fails the whole list",
+    "blood/apple/foundation.blood",
+    "Foundation.encoded(text, UTF16, true)",
+    "Foundation.encoded(text, 4, true)",
+    bloodTest("a text with half an emoji still says the rest"),
+    {
+      file: "blood/apple/foundation.blood",
+      from: "    std.utf16.utf16_to_utf8_lossy(units)\n",
+      to: "    try { std.text.from_utf8(bytes)? } catch { std.Malformed { .. } => fail Nothing {} }\n",
+    },
   ),
   // What an agent may see.
   ...[
@@ -977,45 +1013,41 @@ const sign`,
   ),
   // Dates and installing again.
   plant(
-    "a due date starts at midnight in Greenwich",
-    "crates/reminders/src/eventkit.rs",
-    "if all_day || parts.timeZone().is_none() {\n        parts.setTimeZone(Some(mac_zone));",
-    "if all_day || parts.timeZone().is_none() {\n        parts.setTimeZone(Some(&NSTimeZone::timeZoneForSecondsFromGMT(0)));",
-    rust(
-      "reminders",
-      "eventkit",
-      "a_due_date_without_a_time_starts_at_midnight_on_this_mac",
-    ),
+    "a due date without a time starts at midnight somewhere else",
+    "blood/reminders/eventkit.blood",
+    "objc.end_autoreleased(move zone); all_day }",
+    "objc.end_autoreleased(move zone); false }",
+    bloodTest("a reminder is due when its parts say"),
+  ),
+  plant(
+    "a reader keeps the time zone that it started in",
+    "blood/apple/foundation.blood",
+    "    Foundation.forget_zone(Foundation.zone_class())\n",
+    "",
+    bloodTest("another time zone is seen without a restart"),
   ),
   ...[
     [
       "ends on the wrong day when the clocks change",
-      "local_day(unix, offset_at(unix))",
-      "local_day(unix, offset_at(self.start_unix))",
+      "    let last = day(event.end_unix - 1.0)?\n",
+      "    let last = service.Instant.from_unix(event.end_unix - 1.0)?.day(MacZone.offset(event.start_unix))?\n",
     ],
-    ["ends a day late", "day(self.end_unix - 1.0)?", "day(self.end_unix)?"],
+    ["ends a day late", "day(event.end_unix - 1.0)?", "day(event.end_unix)?"],
+    [
+      "without length ends the day before",
+      "if last < first { first } else { last }",
+      "last",
+    ],
   ].map(([what = "", from = "", to = ""]) =>
     plant(
       `an all-day event ${what}`,
-      "crates/calendar/src/model.rs",
+      "blood/calendar/model.blood",
       from,
       to,
-      rust(
-        "calendar",
-        "model",
-        "an_all_day_event_names_its_first_and_last_day_in_every_zone",
+      rehearsed(
+        "readers-routes",
+        "names the first and last day of an all-day event in every zone",
       ),
-    ),
-  ),
-  plant(
-    "an all-day event without length ends the day before",
-    "crates/calendar/src/model.rs",
-    ".max(first)",
-    "",
-    rust(
-      "calendar",
-      "model",
-      "an_all_day_event_without_length_lasts_its_first_day",
     ),
   ),
   plant(
@@ -1056,28 +1088,30 @@ const sign`,
     "    ]) {",
     bun("install", "of one reader keeps the others and the command"),
   ),
-  ...[
-    [
-      "Cargo may change the pinned packages",
-      '"build", "--locked", ',
-      '"build", ',
-    ],
-    [
-      "the certificate that the user names is ignored",
-      '      "--sign",\n      identity,',
-      '      "--sign",\n      identity.slice(0, 0) || "-",',
-    ],
-  ].map(([label = "", from = "", to = ""]) =>
-    plant(
-      label,
-      "src/install.ts",
-      from,
-      to,
-      bun(
-        "install",
-        "takes the pinned packages and Bun, and signs with the certificate the user names",
-      ),
+  plant(
+    "the certificate that the user names is ignored",
+    "src/install.ts",
+    '      "--sign",\n      identity,',
+    '      "--sign",\n      identity.slice(0, 0) || "-",',
+    bun(
+      "install",
+      "takes the pinned packages and Bun, and signs with the certificate the user names",
     ),
+  ),
+  // The compiler.
+  plant(
+    "a compiler with another checksum builds the readers",
+    "src/blood.ts",
+    "if (found !== SHA_256) {",
+    'if (found === "") {',
+    bun("blood", "a compiler with another checksum does not run"),
+  ),
+  plant(
+    "the readers are built on a Mac that they do not run on",
+    "src/blood.ts",
+    'arch === "arm64" && ',
+    "",
+    bun("blood", "only a Mac with Apple silicon and macOS 15 can build"),
   ),
   ...[
     [
@@ -1129,9 +1163,9 @@ const failure = Effect.fnUntraced(function* (check: Check, cwd: string) {
   }
 });
 
-/** A copy of what Git would commit. The build folder stays between runs, so
- * that each fault compiles only what it touches. */
-const makeCopy = Effect.gen(function* () {
+/** A copy of what Git would commit, with a build folder that no other lane uses
+ * and the compiler that is here already. */
+const makeCopy = Effect.fnUntraced(function* (name: string) {
   const fs = yield* FileSystem.FileSystem;
   const copy = yield* fs.makeTempDirectoryScoped({
     directory: "/private/tmp",
@@ -1149,30 +1183,49 @@ const makeCopy = Effect.gen(function* () {
       yield* fs.copyFile(`${ROOT}/${file}`, `${copy}/${file}`);
     }
   }
-  yield* fs.makeDirectory(`${ROOT}/target/faults`, { recursive: true });
-  yield* fs.symlink(`${ROOT}/target/faults`, `${copy}/target`);
+  const target = `${ROOT}/target/faults/${name}`;
+  yield* fs.remove(target, { recursive: true, force: true });
+  yield* fs.makeDirectory(`${target}/blood`, { recursive: true });
+  yield* fs.symlink(
+    `${ROOT}/target/blood/${VERSION}`,
+    `${target}/blood/${VERSION}`,
+  );
+  yield* fs.symlink(target, `${copy}/target`);
   yield* fs.symlink(`${ROOT}/node_modules`, `${copy}/node_modules`);
   return copy;
 });
 
 /** Plants one fault, runs its check and takes the fault out again. */
 const tryPlant = Effect.fnUntraced(function* (
-  { label, file, from, to, check }: Plant,
+  { label, edits, check }: Plant,
   copy: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const path = `${copy}/${file}`;
-  const clean = yield* fs.readFileString(path);
-  if (clean.split(from).length !== 2) {
-    yield* Console.log(`NOT APPLIED  ${label}`);
-    return false;
+  const clean = new Map<string, string>();
+  for (const { file } of edits) {
+    clean.set(file, yield* fs.readFileString(`${copy}/${file}`));
   }
-  yield* fs.writeFileString(
-    path,
-    clean.replace(from, () => to),
-  );
+  const planted = new Map(clean);
+  for (const { file, from, to } of edits) {
+    const text = planted.get(file) ?? "";
+    if (text.split(from).length !== 2) {
+      yield* Console.log(`NOT APPLIED  ${label}`);
+      return false;
+    }
+    planted.set(
+      file,
+      text.replace(from, () => to),
+    );
+  }
+  const write = (files: ReadonlyMap<string, string>) =>
+    Effect.forEach(
+      files,
+      ([file, text]) => fs.writeFileString(`${copy}/${file}`, text),
+      { concurrency: 1 },
+    );
+  yield* write(planted);
   const printed = yield* failure(check, copy).pipe(
-    Effect.ensuring(Effect.orDie(fs.writeFileString(path, clean))),
+    Effect.ensuring(Effect.orDie(write(clean))),
   );
   const caught = printed !== undefined && check.failed.test(printed);
   yield* Console.log(
@@ -1186,8 +1239,11 @@ const tryPlant = Effect.fnUntraced(function* (
 });
 
 /** One copy, its faults one after another, and the unchanged copy around them. */
-const lane = Effect.fnUntraced(function* (plants: ReadonlyArray<Plant>) {
-  const copy = yield* makeCopy;
+const lane = Effect.fnUntraced(function* (
+  name: string,
+  plants: ReadonlyArray<Plant>,
+) {
+  const copy = yield* makeCopy(name);
   const checks = new Map(
     plants.map(({ check }) => [check.commands.join(), check] as const),
   );
@@ -1220,16 +1276,29 @@ const lane = Effect.fnUntraced(function* (plants: ReadonlyArray<Plant>) {
 const program = Effect.gen(function* () {
   const words = (yield* (yield* Stdio.Stdio).args).join(" ");
   const plants = PLANTS.filter(({ label }) => label.includes(words));
-  const isBun = ({ check }: Plant) =>
-    check.commands.every((command) =>
-      command.includes("bun --no-env-file test"),
-    );
-  const [one, other] = yield* Effect.all(
-    [lane(plants.filter((plant) => !isBun(plant))), lane(plants.filter(isBun))],
-    { concurrency: 2 },
+  yield* blood(["--version"]);
+  const lanes = Object.entries(
+    Object.groupBy(plants, ({ check: { commands } }) =>
+      commands.length === 1 && commands[0]?.includes(" test tests/")
+        ? "tests"
+        : commands[0]?.includes("src/main.ts build")
+          ? "readers"
+          : "rehearsal",
+    ),
   );
-  const message = `${one + other} of ${plants.length} planted faults caught by the check aimed at them. The unchanged copy passed before and after.`;
-  if (one + other !== plants.length) {
+  // Each lane builds and tests on its own, which keeps about two processors busy.
+  const width = Math.max(1, Math.floor(availableParallelism() / 5));
+  const caught = (yield* Effect.forEach(
+    lanes.flatMap(([name, plants]) =>
+      Object.values(Object.groupBy(plants, (_, at) => at % width)).map(
+        (part = [], at) => [`${name}-${at}`, part] as const,
+      ),
+    ),
+    ([name, part]) => lane(name, part),
+    { concurrency: "unbounded" },
+  )).reduce((sum, count) => sum + count, 0);
+  const message = `${caught} of ${plants.length} planted faults caught by the check aimed at them. The unchanged copy passed before and after.`;
+  if (caught !== plants.length) {
     return yield* new PlantsFailed({ message });
   }
   yield* Console.log(message);

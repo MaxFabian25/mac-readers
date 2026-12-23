@@ -1,0 +1,93 @@
+namespace service
+
+pub struct Stop { pub reason: str }
+
+pub extern service Mac {
+    fn setting(name: std.ffi.CStr) -> Option<std.ffi.Ptr<u8>> = "getenv"
+    fn copy_text(@ptr mut to: [u8], from: std.ffi.Ptr<u8>, len: u64) -> u64 = "strlcpy"
+    fn real_path(path: std.ffi.CStr, @ptr mut to: [u8]) -> Option<std.ffi.Ptr<u8>> = "realpath"
+    fn sandbox_init(rules: std.ffi.CStr, flags: u64, mut error: Option<std.ffi.Ptr<u8>>) -> i32 = "sandbox_init"
+    fn sandbox_free_error(error: std.ffi.Ptr<u8>) = "sandbox_free_error"
+}
+
+/// Closed for the readers that use Apple's frameworks: the network with every other
+/// program's socket, and each way to start, steer or end a program that the tests found.
+/// Files can be written only where Apple's frameworks keep theirs, because macOS starts
+/// programs from some folders and uploads others. The last five lines name the services
+/// that download, fetch and run proxy scripts, look up names and hold the clipboard for
+/// every program, and Apple's helper programs.
+///
+/// The frameworks get the data from services of macOS that Apple does not list, so these
+/// rules name what is closed, and the rest stays open.
+priv const FRAMEWORKS: str = """
+    (version 1)
+    (allow default)
+    (deny network* process-fork process-exec* lsopen appleevent-send user-preference-write file-write* signal)
+    (allow signal (target self))
+    (allow file-write* (literal "/dev/null") (subpath "/private/var/folders"))
+    (deny mach-lookup (global-name-prefix "com.apple.nsurlsessiond"))
+    (deny mach-lookup (global-name-prefix "com.apple.cfnetwork."))
+    (deny mach-lookup (global-name "com.apple.dnssd.service"))
+    (deny mach-lookup (global-name-prefix "com.apple.pasteboard"))
+    (deny mach-lookup (xpc-service-name-regex #"."))
+
+    """
+
+pub fn filter(kind: str, path: str) -> str {
+    let escaped = path.replace("\\", "\\\\").replace("\"", "\\\"")
+    " ($kind \"$escaped\")"
+}
+
+pub fn framework_rules(home: str) -> str {
+    let writable = filter("subpath", "$home/Library/Application Support/AddressBook")
+    writable.push(filter("subpath", "$home/Library/Calendars"))
+    writable.push(filter("subpath", "$home/Library/Group Containers"))
+    "$FRAMEWORKS(allow file-write*$writable)\n"
+}
+
+/// SQLite looks at each folder on the way to the database, and whether an unfinished
+/// change lies beside it. It shares its lock table, the -shm file, with Messages.
+///
+/// These rules name what is open, and the rest is closed.
+pub fn database_rules(path: str) -> str {
+    let above = filter("literal", "/")
+    for i in 1..path.len() { if path.byte(i) == 47 { above.push(filter("literal", path[0..i])) } }
+    let database = filter("literal", path)
+    let journal = filter("literal", "$path-journal")
+    let wal = filter("literal", "$path-wal")
+    let shm = filter("literal", "$path-shm")
+    "(version 1)\n(deny default)\n(allow file-read-metadata$above$journal)\n(allow file-read*$database$wal$shm)\n(allow file-write-data$shm)\n"
+}
+
+pub fn c_text(text: str) -> std.ffi.CStr needs { std.mem.Arena } fails { Stop } {
+    try { std.ffi.CStr.from_str(text)? } catch { std.Malformed { .. } => fail Stop { reason: "a path or a sandbox rule holds a zero byte" } }
+}
+
+pub fn text_before_zero(bytes: [u8]) -> str {
+    std.text.from_utf8_lossy(bytes[0..std.bytes.find_byte(bytes, 0, bytes.len(), 0)])
+}
+
+/// Puts this process in the sandbox for the rest of its life. The rules must name real
+/// paths, because macOS compares those.
+pub fn enter(rules: str) needs { Mac, std.mem.Arena } fails { Stop } {
+    let error: Option<std.ffi.Ptr<u8>> = .None
+    if Mac.sandbox_init(c_text(rules)?, 0, mut error) == 0 { return }
+    let .Some(error) = error else { fail Stop { reason: "macOS refused the sandbox: no reason given" } }
+    let reason: [u8; 1024] = [0; 1024]
+    let _ = Mac.copy_text(mut reason, error, 1024)
+    Mac.sandbox_free_error(error)
+    fail Stop { reason: "macOS refused the sandbox: ${text_before_zero(reason)}" }
+}
+
+pub fn real_path(path: str) -> Option<str> needs { Mac, std.mem.Arena } fails { Stop } {
+    let real: [u8; 1024] = [0; 1024]
+    if Mac.real_path(c_text(path)?, mut real) is .None { .None } else { .Some(text_before_zero(real)) }
+}
+
+pub fn home() -> str needs { Mac, std.mem.Arena } fails { Stop } {
+    let named: [u8; 1024] = [0; 1024]
+    if Mac.setting(c"HOME") is .Some(setting) {
+        if Mac.copy_text(mut named, setting, 1024) < 1024 { if real_path(text_before_zero(named))? is .Some(home) { return home } }
+    }
+    fail Stop { reason: "cannot find the home folder" }
+}

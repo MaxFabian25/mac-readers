@@ -1,6 +1,6 @@
 // Builds the engine of the Messages reader: bun src/build-messages.ts OUT
 //
-// The gate in crates/messages, which holds Full Disk Access, starts this program
+// The gate in blood/messages, which holds Full Disk Access, starts this program
 // inside the sandbox and passes on no setting and no argument. That protects the
 // user whatever is in here. This still leaves out what the engine has no use
 // for: it holds machine code only, and not the parts of Bun in `REMOVE`. The
