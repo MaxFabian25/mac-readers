@@ -218,10 +218,27 @@ test("each part makes only the listed calls to macOS and Apple", () => {
 test("no file leaves the checks of the compiler", () => {
   expect(
     where(
-      /\bstd\.(?:Unsafe|sys|perf|hot)\b|\bLibc\b|@(?:intrinsic|export|c_fn|c_symbol|overflow|interior_mut)\b|from_raw|unchecked|"@indirect"/,
+      /\bstd\.(?:Unsafe|sys|perf|hot)\b|\bLibc\b|@(?:intrinsic|export|c_fn|c_symbol|overflow|interior_mut)\b|from_raw|unchecked/,
     ),
   ).toEqual([]);
+  expect(
+    [...files.values()].filter((source) => source.includes('"@indirect"')),
+  ).toEqual([]);
   expect(where(/\basm\b|dlopen|dlsym/)).toEqual([]);
+});
+
+// The lists below find a call only as this code writes it, and Blood also takes
+// `log (`, a dot on the next line, `="write"` and a comment behind any part.
+test("no line writes a listed call in another way", () => {
+  expect(
+    where(/\b(?:log|listen|enter|open|read|socket|send|write)\s+\(/),
+  ).toEqual([]);
+  expect(
+    where(/(?:\s\.|\.\s)\s*(?:log|listen|open|read|socket|send|write)\b/),
+  ).toEqual([]);
+  expect(where(/=(?! ")\s*"/)).toEqual([]);
+  expect(where(/\/\//)).toEqual([]);
+  expect(where(/\bInside(?! \{ )\s*\{/)).toEqual([]);
 });
 
 // Only the files of Apple's frameworks reach the data, `start` is the one way to
@@ -272,7 +289,7 @@ test("the calls that could open more name what they open", () => {
   const calls = [...files].flatMap(([path, source]) =>
     [
       ...source.matchAll(
-        /(?:= "(?:open|read|socket)"|\b(?:Launch|Clients|Sockets)\.(?:open|read|socket)\(.*?\))/gm,
+        /(?:= "(?:open|read|socket)"|\b(?:Launch|Clients|Sockets)\.(?:open|read|socket)\(.*?\))/gs,
       ),
     ].map(([call]) => `${path} ${call}`),
   );
