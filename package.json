@@ -15,12 +15,13 @@
   "scripts": {
     "setup": "effect-tsgo patch --typescript --oxlint",
     "mac-readers": "bun --no-env-file src/main.ts",
+    "ratchet": "effect-config ratchet",
     "check": "bun --no-env-file scripts/check.ts",
     "format": "bun fmt"
   },
   "dependencies": {
-    "@effect/platform-bun": "4.2.1",
-    "effect": "4.2.1"
+    "@effect/platform-bun": "4.2.2",
+    "effect": "4.2.2"
   },
   "optionalDependencies": {
     "@oven/bun-darwin-aarch64": "1.5.0"
@@ -29,7 +30,7 @@
     "@effect/tsgo": "0.79.0",
     "@oxlint/plugins": "1.98.0",
     "@types/bun": "1.5.0",
-    "effect-config": "github:MaxFabian25/effect-config#780536a40544131dabc8b9bac48bc36f295e71a8",
+    "effect-config": "github:MaxFabian25/effect-config#e0dca31eb44467ae6f8caaaf3961374c6d322614",
     "oxlint": "1.98.0",
     "oxlint-tsgolint": "7.1.2000",
     "typescript": "7.1.2"
