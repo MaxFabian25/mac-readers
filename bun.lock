@@ -5,14 +5,14 @@
     "": {
       "name": "mac-readers",
       "dependencies": {
-        "@effect/platform-bun": "4.2.1",
-        "effect": "4.2.1",
+        "@effect/platform-bun": "4.2.2",
+        "effect": "4.2.2",
       },
       "devDependencies": {
         "@effect/tsgo": "0.79.0",
         "@oxlint/plugins": "1.98.0",
         "@types/bun": "1.5.0",
-        "effect-config": "github:MaxFabian25/effect-config#780536a40544131dabc8b9bac48bc36f295e71a8",
+        "effect-config": "github:MaxFabian25/effect-config#e0dca31eb44467ae6f8caaaf3961374c6d322614",
         "oxlint": "1.98.0",
         "oxlint-tsgolint": "7.1.2000",
         "typescript": "7.1.2",
@@ -23,9 +23,9 @@
     },
   },
   "packages": {
-    "@effect/platform-bun": ["@effect/platform-bun@4.2.1", "", { "dependencies": { "@effect/platform-node-shared": "4.2.1" }, "peerDependencies": { "effect": "^4.2.1" } }, "sha512-Qlb5gRX487De7gpTTcBkpBhkLqbX2LLF9PXkXDXu1Ayz6FQ7pmWc6396aa/6tGbf1rcOl5ETlprzsGQXMOflMw=="],
+    "@effect/platform-bun": ["@effect/platform-bun@4.2.2", "", { "dependencies": { "@effect/platform-node-shared": "4.2.2" }, "peerDependencies": { "effect": "^4.2.2" } }, "sha512-J04zPWXD/M5PnWtPervc2QJx+tNgp8Du/atRtqZoudlAi+wsmhK9NKFXfl6gUn+dZnX0bC7m3paOweBJ6Esx6g=="],
 
-    "@effect/platform-node-shared": ["@effect/platform-node-shared@4.2.1", "", { "dependencies": { "@types/ws": "^8.18.2", "ws": "^8.23.1" }, "peerDependencies": { "effect": "^4.2.1" } }, "sha512-c2dtjIuXQZ9O5NfizsFnV5ecIDGx/AekcS8dMXT1WVAf+hreBypVyYnpWYjkKqCxaJUqBfFkByJWsm8yruzsMQ=="],
+    "@effect/platform-node-shared": ["@effect/platform-node-shared@4.2.2", "", { "dependencies": { "@types/ws": "^8.18.2", "ws": "^8.23.1" }, "peerDependencies": { "effect": "^4.2.2" } }, "sha512-Q61yhwkWlxfDVQnkl32talb9ZXkeE+Y9TL3l/3iOrpeaSyAz+s2m3HBKlcj9dREdtcaXc4C2IXmWpWkXw3HC5A=="],
 
     "@effect/tsgo": ["@effect/tsgo@0.79.0", "", { "optionalDependencies": { "@effect/tsgo-darwin-arm64": "0.79.0", "@effect/tsgo-darwin-x64": "0.79.0", "@effect/tsgo-linux-arm": "0.79.0", "@effect/tsgo-linux-arm64": "0.79.0", "@effect/tsgo-linux-x64": "0.79.0", "@effect/tsgo-win32-arm64": "0.79.0", "@effect/tsgo-win32-x64": "0.79.0" }, "bin": { "effect-tsgo": "dist/effect-tsgo.cjs" } }, "sha512-+9FsYe09SKjfN1SGisNFQpmg8D2pR/n/hVpswrS0NSP8ehJMKMG215/JyBYFPGQsLyYjm48u4FPuY4m3IrnXcg=="],
 
@@ -147,9 +147,9 @@
 
     "bun-types": ["bun-types@1.5.0", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-HRxf3tNMrtEtkN0nxmBQYyMGxXufB67mFDxuDqxjvBsPsl7w1sdegPZbB7m8I57YhK+wMCNQt3yaKI4NFATr6w=="],
 
-    "effect": ["effect@4.2.1", "", {}, "sha512-8iAVVp7ERkoZ/UnvdLryTMv84qJZTdcBHDJgKuPWsfZNrIvcE+otuWtFeEXvobvCmJqoJ++V18Va7ZjNbF2+xw=="],
+    "effect": ["effect@4.2.2", "", {}, "sha512-iYBilUlMJY+NaRfUTB9XmljxG4Dm/q7NDTo6CP5qocYvB91+3XzcFtJnVxKHqU09HZ509TxPtQegXad6Uqnrpg=="],
 
-    "effect-config": ["effect-config@github:MaxFabian25/effect-config#780536a", { "dependencies": { "@effect/tsgo": "0.79.0", "@oxlint/plugins": "1.98.0", "oxlint": "1.98.0", "oxlint-tsgolint": "7.1.2000", "typescript": "7.1.2" }, "peerDependencies": { "@effect/vitest": "^4.2.0", "effect": "^4.2.0" }, "optionalPeers": ["@effect/vitest"], "hasInstallScript": true, "bin": { "effect-config": "./dist/bin.js", "effect-doctor": "./dist/bin.js", "effect-boundaries": "./dist/module-boundaries-bin.js", "effect-test": "./dist/run-tests.js", "effect-tsgo": "./dist/effect-tsgo.js" } }, "MaxFabian25-effect-config-780536a", "sha512-86Sl0JYIH3CP1u4NstG5K0zqbCxrVtKtJyIsiIOyGHv3aA++AMags64TTNLBi339cashNw3g7dAEtsTnuRg+Iw=="],
+    "effect-config": ["effect-config@github:MaxFabian25/effect-config#e0dca31", { "dependencies": { "@effect/tsgo": "0.79.0", "@oxlint/plugins": "1.98.0", "oxlint": "1.98.0", "oxlint-tsgolint": "7.1.2000", "typescript": "7.1.2" }, "peerDependencies": { "@effect/vitest": "^4.2.2", "effect": "^4.2.2" }, "optionalPeers": ["@effect/vitest"], "hasInstallScript": true, "bin": { "effect-config": "./dist/bin.js", "effect-doctor": "./dist/bin.js", "effect-boundaries": "./dist/module-boundaries-bin.js", "effect-test": "./dist/run-tests.js", "effect-tsgo": "./dist/effect-tsgo.js" } }, "MaxFabian25-effect-config-e0dca31", "sha512-yxaYvJb3t1ah/n1ETLomxIRZAP2AwXy1e7ZUMorXxw9zG/ok+6GuLY5UlHgBmVGo99KEI47sXN5odwgyho3Bcw=="],
 
     "oxlint": ["oxlint@1.98.0", "", { "optionalDependencies": { "@oxlint/binding-android-arm-eabi": "1.98.0", "@oxlint/binding-android-arm64": "1.98.0", "@oxlint/binding-darwin-arm64": "1.98.0", "@oxlint/binding-darwin-x64": "1.98.0", "@oxlint/binding-freebsd-x64": "1.98.0", "@oxlint/binding-linux-arm-gnueabihf": "1.98.0", "@oxlint/binding-linux-arm-musleabihf": "1.98.0", "@oxlint/binding-linux-arm64-gnu": "1.98.0", "@oxlint/binding-linux-arm64-musl": "1.98.0", "@oxlint/binding-linux-ppc64-gnu": "1.98.0", "@oxlint/binding-linux-riscv64-gnu": "1.98.0", "@oxlint/binding-linux-riscv64-musl": "1.98.0", "@oxlint/binding-linux-s390x-gnu": "1.98.0", "@oxlint/binding-linux-x64-gnu": "1.98.0", "@oxlint/binding-linux-x64-musl": "1.98.0", "@oxlint/binding-openharmony-arm64": "1.98.0", "@oxlint/binding-win32-arm64-msvc": "1.98.0", "@oxlint/binding-win32-ia32-msvc": "1.98.0", "@oxlint/binding-win32-x64-msvc": "1.98.0" }, "peerDependencies": { "oxlint-tsgolint": ">=7.0.2008", "vite-plus": "*" }, "optionalPeers": ["oxlint-tsgolint", "vite-plus"], "bin": { "oxlint": "bin/oxlint" } }, "sha512-k/3NgYWuZy5u6bTZ0vM5Wp3lFF31iu5fiUZ5VCLE6YtwOigHNg9+KNZpVTVpV5uhwloUAcwrbB5D+xpYmJ+aiQ=="],
 
