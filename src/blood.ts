@@ -10,11 +10,11 @@ const FOLDER = `${ROOT}/target/blood`;
 
 /** Another version changes every reader, and macOS then asks each user for each
  * permission again. blood/package.lock names the same version. */
-export const VERSION = "0.0.19";
+export const VERSION = "0.0.22";
 const ARCHIVE = `https://github.com/anomalyco/blood/releases/download/v${VERSION}/blood-${VERSION}-macos-arm64.tar.gz`;
 /** As the project publishes it beside the archive. */
 const SHA_256 =
-  "7cbb55dae59d7224e2d1fb1c6a204a4d360105c258f7a8a0e463637ced922128";
+  "c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4";
 
 export class BloodFailed extends Schema.TaggedError<
   BloodFailed,
