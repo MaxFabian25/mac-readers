@@ -25,8 +25,8 @@ const list = (names: string) => names.trim().split(/\s+/);
 const RUNTIME = list(`
   _Block_release _NSConcreteStackBlock _NSGetEnviron _Unwind_Resume
   __objc_personality_v0 __ulock_wait __ulock_wake _exit _tlv_bootstrap atexit
-  bzero calloc dlsym dprintf fflush free getpagesize getpid getppid issetugid
-  madvise malloc memcmp memmove memset mmap mprotect munmap
+  bzero calloc dlerror dlsym dprintf fflush free getpagesize getpid getppid
+  issetugid madvise malloc memchr memcmp memmove memset mmap mprotect munmap
   objc_autoreleasePoolPop objc_autoreleasePoolPush objc_begin_catch
   objc_end_catch objc_msgSend posix_memalign pthread_atfork
   pthread_is_threaded_np pthread_key_create pthread_self pthread_setspecific
@@ -37,7 +37,8 @@ const RUNTIME = list(`
  * change how it checks its memory, how many threads it may have, and what it
  * counts or prints about itself. None loads code or opens a file. */
 const SETTINGS = list(`
-  BLOOD_BACKTRACE BLOOD_PROFILE_STATS_FD BLOOD_PROFILE_STATS_PPID BLOOD_RT_GUARD
+  BLOOD_BACKTRACE BLOOD_PROFILE_ALLOC_SITES BLOOD_PROFILE_HEAP_LIVE
+  BLOOD_PROFILE_STATS_FD BLOOD_PROFILE_STATS_PPID BLOOD_RT_GUARD
   BLOOD_RT_GUARD_QUARANTINE BLOOD_RT_GUARD_UNDERFLOW BLOOD_RT_LOCKDEP
   BLOOD_RT_NOCACHE BLOOD_RT_SCRUB BLOOD_THREADS
 `);
@@ -182,6 +183,13 @@ class BinaryCheckFailed extends Schema.TaggedError<
 const found = (text: string, pattern: RegExp) =>
   [...new Set([...text.matchAll(pattern)].map(([, name = ""]) => name))].sort();
 
+/** What the machine code compares, one letter after the other. The compiler puts
+ * some names there, where `strings` does not see them. */
+const spelled = (code: string) =>
+  [...code.matchAll(/\sc?cmp\s+[wx]\d+, #(\w+)/g)]
+    .map(([, letter]) => String.fromCharCode(Number(letter)))
+    .join("");
+
 const program = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fs = yield* FileSystem.FileSystem;
@@ -224,7 +232,9 @@ const program = Effect.gen(function* () {
     );
     if (imports !== undefined) {
       compare("calls", found(strings, /^([a-zA-Z]\w*:(?:\w+:)*)$/gm), calls);
-      compare("settings", found(strings, /^(BLOOD_\w+)/gm), SETTINGS);
+      const code = spelled(yield* print("/usr/bin/otool", "-tv", binary));
+      const settings = `${strings}\n${code.replaceAll("BLOOD_", "\nBLOOD_")}`;
+      compare("settings", found(settings, /^(BLOOD_\w+)/gm), SETTINGS);
       compare(
         "imports",
         found(yield* print("/usr/bin/nm", "-u", binary), /^_(\S+)$/gm).filter(
