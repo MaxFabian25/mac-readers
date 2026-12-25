@@ -25,8 +25,8 @@ const list = (names: string) => names.trim().split(/\s+/);
 const RUNTIME = list(`
   _Block_release _NSConcreteStackBlock _NSGetEnviron _Unwind_Resume
   __objc_personality_v0 __ulock_wait __ulock_wake _exit _tlv_bootstrap atexit
-  bzero calloc dlsym dprintf fflush free getpagesize getpid getppid issetugid
-  madvise malloc memcmp memmove memset mmap mprotect munmap
+  bzero calloc dlerror dlsym dprintf fflush free getpagesize getpid getppid
+  issetugid madvise malloc memchr memcmp memmove memset mmap mprotect munmap
   objc_autoreleasePoolPop objc_autoreleasePoolPush objc_begin_catch
   objc_end_catch objc_msgSend posix_memalign pthread_atfork
   pthread_is_threaded_np pthread_key_create pthread_self pthread_setspecific
@@ -35,11 +35,16 @@ const RUNTIME = list(`
 
 /** The settings that Blood's own part obeys, whoever starts the program. They
  * change how it checks its memory, how many threads it may have, and what it
- * counts or prints about itself. None loads code or opens a file. */
+ * counts or prints about itself. None loads code or opens a file.
+ *
+ * Blood 0.0.22 also obeys BLOOD_RT_GUARD, BLOOD_RT_LOCKDEP, BLOOD_RT_NOCACHE and
+ * BLOOD_RT_SCRUB, which check its memory and its locks. The compiler puts these
+ * names into the machine code, where `strings` does not see them. It would not
+ * see a new one of that kind either, so look for `env_has` and `env_is` in Blood's
+ * `std/rt` when you update Blood. */
 const SETTINGS = list(`
-  BLOOD_BACKTRACE BLOOD_PROFILE_STATS_FD BLOOD_PROFILE_STATS_PPID BLOOD_RT_GUARD
-  BLOOD_RT_GUARD_QUARANTINE BLOOD_RT_GUARD_UNDERFLOW BLOOD_RT_LOCKDEP
-  BLOOD_RT_NOCACHE BLOOD_RT_SCRUB BLOOD_THREADS
+  BLOOD_BACKTRACE BLOOD_PROFILE_STATS_FD BLOOD_PROFILE_STATS_PPID
+  BLOOD_RT_GUARD_QUARANTINE BLOOD_RT_GUARD_UNDERFLOW BLOOD_THREADS
 `);
 
 /** The private socket, the sandbox and the log, which every reader has. */
