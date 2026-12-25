@@ -234,7 +234,7 @@ const program = Effect.gen(function* () {
       compare("calls", found(strings, /^([a-zA-Z]\w*:(?:\w+:)*)$/gm), calls);
       const code = spelled(yield* print("/usr/bin/otool", "-tv", binary));
       const settings = `${strings}\n${code.replaceAll("BLOOD_", "\nBLOOD_")}`;
-      compare("settings", found(settings, /^(BLOOD_[A-Z_]+)/gm), SETTINGS);
+      compare("settings", found(settings, /^(BLOOD_\w+)/gm), SETTINGS);
       compare(
         "imports",
         found(yield* print("/usr/bin/nm", "-u", binary), /^_(\S+)$/gm).filter(
