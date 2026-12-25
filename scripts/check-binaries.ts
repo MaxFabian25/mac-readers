@@ -35,16 +35,12 @@ const RUNTIME = list(`
 
 /** The settings that Blood's own part obeys, whoever starts the program. They
  * change how it checks its memory, how many threads it may have, and what it
- * counts or prints about itself. None loads code or opens a file.
- *
- * Blood 0.0.22 also obeys BLOOD_RT_GUARD, BLOOD_RT_LOCKDEP, BLOOD_RT_NOCACHE and
- * BLOOD_RT_SCRUB, which check its memory and its locks. The compiler puts these
- * names into the machine code, where `strings` does not see them. It would not
- * see a new one of that kind either, so look for `env_has` and `env_is` in Blood's
- * `std/rt` when you update Blood. */
+ * counts or prints about itself. None loads code or opens a file. */
 const SETTINGS = list(`
-  BLOOD_BACKTRACE BLOOD_PROFILE_STATS_FD BLOOD_PROFILE_STATS_PPID
-  BLOOD_RT_GUARD_QUARANTINE BLOOD_RT_GUARD_UNDERFLOW BLOOD_THREADS
+  BLOOD_BACKTRACE BLOOD_PROFILE_ALLOC_SITES BLOOD_PROFILE_HEAP_LIVE
+  BLOOD_PROFILE_STATS_FD BLOOD_PROFILE_STATS_PPID BLOOD_RT_GUARD
+  BLOOD_RT_GUARD_QUARANTINE BLOOD_RT_GUARD_UNDERFLOW BLOOD_RT_LOCKDEP
+  BLOOD_RT_NOCACHE BLOOD_RT_SCRUB BLOOD_THREADS
 `);
 
 /** The private socket, the sandbox and the log, which every reader has. */
@@ -187,6 +183,13 @@ class BinaryCheckFailed extends Schema.TaggedError<
 const found = (text: string, pattern: RegExp) =>
   [...new Set([...text.matchAll(pattern)].map(([, name = ""]) => name))].sort();
 
+/** What the machine code compares, one letter after the other. The compiler puts
+ * some names there, where `strings` does not see them. */
+const spelled = (code: string) =>
+  [...code.matchAll(/\sc?cmp\s+[wx]\d+, #(\w+)/g)]
+    .map(([, letter]) => String.fromCharCode(Number(letter)))
+    .join("");
+
 const program = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fs = yield* FileSystem.FileSystem;
@@ -229,7 +232,9 @@ const program = Effect.gen(function* () {
     );
     if (imports !== undefined) {
       compare("calls", found(strings, /^([a-zA-Z]\w*:(?:\w+:)*)$/gm), calls);
-      compare("settings", found(strings, /^(BLOOD_\w+)/gm), SETTINGS);
+      const code = spelled(yield* print("/usr/bin/otool", "-tv", binary));
+      const settings = `${strings}\n${code.replaceAll("BLOOD_", "\nBLOOD_")}`;
+      compare("settings", found(settings, /^(BLOOD_[A-Z_]+)/gm), SETTINGS);
       compare(
         "imports",
         found(yield* print("/usr/bin/nm", "-u", binary), /^_(\S+)$/gm).filter(

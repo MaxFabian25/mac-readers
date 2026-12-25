@@ -126,7 +126,7 @@ const PLANTS: ReadonlyArray<Plant> = [
   {
     label: "a call that saves a calendar and is on no list",
     edits: SAVING,
-    check: refused("calendar", "cannot resolve native inputs"),
+    check: refused("calendar", "ffi.symbols does not admit"),
   },
   plant(
     "a call that completes a reminder",
