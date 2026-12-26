@@ -7,7 +7,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { buildProgram, unsupported } from "./blood.ts";
 import { Launchd } from "./launchd.ts";
 import { Protection } from "./protection.ts";
-import { ENGINE, Home, labelOf, pathsIn, READERS } from "./readers.ts";
+import { Home, labelOf, pathsIn, READERS } from "./readers.ts";
 import type { Reader } from "./readers.ts";
 
 const ROOT = `${import.meta.dir}/..`;
@@ -20,11 +20,6 @@ class InstallFailed extends Schema.TaggedError<
 >()("InstallFailed", { message: Schema.String }) {}
 
 const failed = (message: string) => new InstallFailed({ message });
-
-/** The Bun that is built into the engine of the Messages reader. bun.lock holds
- * its version and checksum, so the reader stays the same whichever Bun the user
- * has, and keeps its permission until this repository moves to another one. */
-export const PINNED_BUN = `${ROOT}/node_modules/@oven/bun-darwin-aarch64/bin/bun`;
 
 const run = Effect.fnUntraced(function* (
   program: string,
@@ -78,81 +73,30 @@ const signing = (reader: Reader) => [
     : []),
 ];
 
-const sign = (
-  name: string,
-  identifier: string,
+/** Compiles and signs one reader from this folder. */
+const buildReader = Effect.fnUntraced(function* (
+  reader: Reader,
   identity: string,
-  options: ReadonlyArray<string>,
-) =>
-  run(
+) {
+  const program = `${BUILT}/mac-readers-${reader}`;
+  yield* buildProgram(reader, program).pipe(
+    Effect.catchTag("BloodFailed", ({ message }) =>
+      failed(`${message}. Nothing was installed.`),
+    ),
+  );
+  yield* run(
     "/usr/bin/codesign",
     [
       "--force",
       "--sign",
       identity,
       "--identifier",
-      identifier,
-      ...options,
-      `${BUILT}/${name}`,
+      labelOf(reader),
+      ...signing(reader),
+      program,
     ],
     "codesign is missing",
   );
-
-/** Compiles and signs the engine of the Messages reader, and gives the hash by
- * which macOS knows it. Only the gate holds a permission, so the engine has a
- * name of its own. */
-const buildEngine = Effect.fnUntraced(function* (identity: string) {
-  yield* run(
-    PINNED_BUN,
-    [
-      "run",
-      "--no-env-file",
-      `${ROOT}/src/build-messages.ts`,
-      `${BUILT}/${ENGINE}`,
-    ],
-    'The pinned Bun is missing. Run "bun install --production --frozen-lockfile" and then this again.',
-  );
-  yield* sign(
-    ENGINE,
-    `${labelOf("messages")}.engine`,
-    identity,
-    signing("messages"),
-  );
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const signature = yield* spawner
-    .string(
-      ChildProcess.make("/usr/bin/codesign", [
-        "-d",
-        "--verbose=3",
-        `${BUILT}/${ENGINE}`,
-      ]),
-      { includeStderr: true },
-    )
-    .pipe(Effect.mapError(() => failed("codesign is missing")));
-  const [, code] = /^CDHash=([0-9a-f]{40})$/m.exec(signature) ?? [];
-  if (code === undefined) {
-    return yield* failed("codesign named no hash. Nothing was installed.");
-  }
-  return code;
-});
-
-/** Compiles and signs one reader from this folder. */
-const buildReader = Effect.fnUntraced(function* (
-  reader: Reader,
-  identity: string,
-) {
-  const name = `mac-readers-${reader}`;
-  yield* buildProgram(
-    reader,
-    `${BUILT}/${name}`,
-    // It starts this engine and no other.
-    reader === "messages" ? yield* buildEngine(identity) : undefined,
-  ).pipe(
-    Effect.catchTag("BloodFailed", ({ message }) =>
-      failed(`${message}. Nothing was installed.`),
-    ),
-  );
-  yield* sign(name, labelOf(reader), identity, signing(reader));
 });
 
 /** Whether this folder and this Mac can build the readers. */
@@ -282,9 +226,7 @@ export const place = Effect.fn("place")(function* (
     const program = `${built}/mac-readers-${reader}`;
     const agent = agentFile(home, reader);
     const loaded = yield* launchd.isLoaded(label);
-    const engine = reader === "messages";
     const same =
-      (!engine || (yield* sameBytes(`${built}/${ENGINE}`, paths.engine))) &&
       (yield* sameBytes(program, paths.binary(reader))) &&
       (yield* fs
         .readFileString(paths.agent(reader))
@@ -297,11 +239,11 @@ export const place = Effect.fn("place")(function* (
       yield* launchd.unload(label);
     }
     if (!same) {
-      if (engine) {
-        yield* put(`${built}/${ENGINE}`, paths.engine);
-      }
       yield* put(program, paths.binary(reader));
       yield* fs.writeFileString(paths.agent(reader), agent);
+    }
+    if (reader === "messages") {
+      yield* fs.remove(paths.oldEngine, { force: true });
     }
     yield* launchd.load(paths.agent(reader));
     yield* Console.log(`${label} is installed and runs.`);
@@ -350,7 +292,7 @@ export const uninstall = Effect.fn("uninstall")(function* (
     for (const file of [
       paths.agent(reader),
       paths.binary(reader),
-      ...(reader === "messages" ? [paths.engine] : []),
+      ...(reader === "messages" ? [paths.oldEngine] : []),
       paths.socket(reader),
       paths.log(reader),
     ]) {

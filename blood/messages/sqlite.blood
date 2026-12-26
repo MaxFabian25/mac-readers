@@ -3,6 +3,7 @@
 namespace messages
 
 pub extern service Sqlite {
+    fn configure(what: i32, ...by: Option<std.ffi.Ptr<u8>>, with: Option<std.ffi.Ptr<u8>>) -> i32 = "sqlite3_config"
     fn open(address: std.ffi.CStr, mut database: Option<std.ffi.Ptr<u8>>, how: i32, system: Option<std.ffi.CStr>) -> i32 = "sqlite3_open_v2"
     fn close(database: std.ffi.Ptr<u8>) -> i32 = "sqlite3_close"
     fn wait(database: std.ffi.Ptr<u8>, milliseconds: i32) -> i32 = "sqlite3_busy_timeout"
@@ -46,12 +47,18 @@ pub fn only_reading(_: Option<std.ffi.Ptr<u8>>, step: i32, _: Option<std.ffi.Ptr
     if step == 20 || step == 21 || step == 31 || step == 33 { 0 } else { 1 }
 }
 
-/// Empties this program's environment. SQLite obeys settings that write each statement or a
-/// copy of the database somewhere, and whoever starts the reader chooses them.
+/// Empties this program's environment. Whoever starts the reader chooses it, and Apple's SQLite
+/// writes each statement to the system log for `SQLITE_AUTO_TRACE`.
 pub fn forget_settings() needs { Sqlite } {
     let settings: Option<std.ffi.Ptr<u8>> = .None
     let _ = Sqlite.copy_address(mut settings, Sqlite.settings(), 8)
     if settings is .Some(first) { let _ = Sqlite.overwrite(first, [0u8; 8], 8) }
+}
+
+/// Stops SQLite from writing about its errors. Apple's writes to the system log otherwise, and
+/// its words can hold what is in the database. With `SQLITE_CONFIG_LOG`, before anything is open.
+pub fn keep_no_log() needs { Sqlite } fails { service.Stop } {
+    if Sqlite.configure(16, .None, .None) != 0 { fail service.Stop { reason: "SQLite would write to the system log" } }
 }
 
 @derive(Copy) pub struct Database { pub raw: std.ffi.Ptr<u8> }

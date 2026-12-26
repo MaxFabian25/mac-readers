@@ -125,12 +125,10 @@ const fetchPackage = Effect.fnUntraced(function* (cwd: string) {
   yield* download(yield* compiler, ["pkg", "fetch"], cwd);
 });
 
-/** Builds `<name>.main` to `to`. `code` is the hash of the one engine that the
- * gate of the Messages reader starts. */
+/** Builds `<name>.main` to `to`. */
 export const buildProgram = Effect.fn("buildProgram")(function* (
   name: string,
   to: string,
-  code?: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   // In a copy, and from an empty store, so that nothing of an earlier build can
@@ -142,14 +140,6 @@ export const buildProgram = Effect.fn("buildProgram")(function* (
   }
   yield* fs.copy(`${ROOT}/blood`, copy);
   yield* fs.remove(`${copy}/.blood`, { recursive: true, force: true });
-  if (code !== undefined) {
-    const file = `${copy}/messages/engine_code.blood`;
-    const source = yield* fs.readFileString(file);
-    yield* fs.writeFileString(
-      file,
-      source.replace('CODE: str = ""', `CODE: str = "${code}"`),
-    );
-  }
   yield* fetchPackage(copy);
   yield* blood(["--db", store, "build", `${name}.main`, "-o", to], copy);
 });
