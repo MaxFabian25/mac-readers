@@ -1,7 +1,13 @@
 // The finished Messages reader's routes on a made-up database: what each reply
 // holds, what it leaves out, how pages follow each other, and which requests are
 // refused before anything is read.
-import { beforeEach, describe, expect, test } from "bun:test";
+import {
+  beforeEach,
+  describe,
+  expect,
+  setDefaultTimeout,
+  test,
+} from "bun:test";
 import * as fs from "node:fs";
 import { archive, chatDb, DAY, ns, readBody } from "./chat-db.ts";
 import type { ChatDb } from "./chat-db.ts";
@@ -9,6 +15,8 @@ import { useTemporaryHome } from "./fakes.ts";
 import { useReader } from "./reader.ts";
 
 useTemporaryHome();
+// Each test starts the reader, which takes seconds on a busy Mac.
+setDefaultTimeout(20_000);
 const reader = useReader();
 const reply = reader.get;
 

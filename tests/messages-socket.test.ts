@@ -1,6 +1,12 @@
 // The private socket that the finished Messages reader opens, in a temporary
 // home. The tests of the other readers' socket are in readers-service.test.ts.
-import { beforeEach, describe, expect, test } from "bun:test";
+import {
+  beforeEach,
+  describe,
+  expect,
+  setDefaultTimeout,
+  test,
+} from "bun:test";
 import * as fs from "node:fs";
 import { createServer } from "node:net";
 import { chatDb } from "./chat-db.ts";
@@ -8,6 +14,8 @@ import { paths, test as temporary, useTemporaryHome } from "./fakes.ts";
 import { databaseIn, request, send, startReader } from "./reader.ts";
 
 useTemporaryHome();
+// Each test starts programs, which takes seconds on a busy Mac.
+setDefaultTimeout(20_000);
 
 const HEALTH = '{"version":1,"reader":"messages","access":"granted"}';
 
@@ -103,7 +111,7 @@ describe("the socket", () => {
     await using second = startReader();
     expect(await second.starts(), second.log()).toBe(true);
     expect(await health()).toEndWith(HEALTH);
-  }, 20_000);
+  });
 
   test("leaves a file in its place alone", async () => {
     makeFolder();

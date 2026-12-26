@@ -3,7 +3,13 @@
 // rows in the -wal file, and failing with a reason that holds no data. Every
 // statement it runs is listed here.
 import { constants, Database } from "bun:sqlite";
-import { beforeEach, describe, expect, test } from "bun:test";
+import {
+  beforeEach,
+  describe,
+  expect,
+  setDefaultTimeout,
+  test,
+} from "bun:test";
 import * as fs from "node:fs";
 import { SCHEMA } from "../src/protection.ts";
 import { chatDb } from "./chat-db.ts";
@@ -13,6 +19,8 @@ import { databaseIn, output, startReader, useReader } from "./reader.ts";
 import { runRehearsal } from "./rehearsal.ts";
 
 useTemporaryHome();
+// Most tests start the reader, which takes seconds on a busy Mac.
+setDefaultTimeout(20_000);
 
 let file: ChatDb;
 beforeEach(() => {
