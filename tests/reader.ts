@@ -39,6 +39,19 @@ export const output = async (...command: ReadonlyArray<string>) => {
   return (await new Response(child.stdout).text()).trim();
 };
 
+/** Whether the process `pid` ends within some seconds. */
+export const ends = async (pid: number) => {
+  for (let left = 100; left > 0; left--) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+    await Bun.sleep(50);
+  }
+  return false;
+};
+
 /** Starts the reader with `env` and nothing else in its environment. */
 export const startReader = ({
   home = temporary.home,
