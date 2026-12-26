@@ -1,25 +1,40 @@
-// The Messages reader's routes on a made-up database: what each reply holds,
-// what it leaves out, how pages follow each other, and which requests are
+// The finished Messages reader's routes on a made-up database: what each reply
+// holds, what it leaves out, how pages follow each other, and which requests are
 // refused before anything is read.
-import { beforeEach, describe, expect, test } from "bun:test";
+import {
+  beforeEach,
+  describe,
+  expect,
+  setDefaultTimeout,
+  test,
+} from "bun:test";
 import * as fs from "node:fs";
-import { Effect } from "effect";
-import { Messages, messagesAt } from "../src/messages/store.ts";
-import { archive, ask, chatDb, DAY, get, ns, readBody } from "./chat-db.ts";
+import { archive, chatDb, DAY, ns, readBody } from "./chat-db.ts";
 import type { ChatDb } from "./chat-db.ts";
-import { test as temporary, useTemporaryHome } from "./fakes.ts";
+import { useTemporaryHome } from "./fakes.ts";
+import { useReader } from "./reader.ts";
 
 useTemporaryHome();
+// Each test starts the reader, which takes seconds on a busy Mac.
+setDefaultTimeout(20_000);
+const reader = useReader();
+const reply = reader.get;
 
 let file: ChatDb;
-const reply = (url: string) => get(file.path, url);
+/** Puts an empty database in the place of the one that is there. */
+const empty = () => {
+  file.writer.close();
+  fs.rmSync(file.path);
+  file = chatDb(file.path);
+  return file;
+};
 const idsOf = (rows: ReadonlyArray<{ readonly id: number }> = []) =>
   rows.map(({ id }) => id);
 
 /** A person, a short code and a bank's named sender, each in a direct
  * conversation, and a named group with the person and the short code. */
 beforeEach(() => {
-  file = chatDb(`${temporary.home}/chat.db`);
+  file = chatDb(reader.path);
   file.handle(1, "+12025550101");
   file.handle(2, "1272");
   file.handle(3, "Example Bank");
@@ -49,8 +64,7 @@ const textOf = async (conversation: number, id: number) => {
 
 describe("what is served", () => {
   test("filtered and blocked conversations are served only on request", async () => {
-    const path = `${temporary.home}/lists.db`;
-    const lists = chatDb(path);
+    const lists = empty();
     lists.handle(1, "+12025550101");
     for (const [id, list, blocked] of [
       [1, 0, false],
@@ -64,10 +78,10 @@ describe("what is served", () => {
       lists.add({ id, chat: id });
     }
     for (const asked of ["", "?filtered=false"]) {
-      const { body } = await get(path, `/v1/conversations${asked}`);
+      const { body } = await reply(`/v1/conversations${asked}`);
       expect(idsOf(body.conversations)).toEqual([1]);
     }
-    const { body } = await get(path, "/v1/conversations?filtered=true");
+    const { body } = await reply("/v1/conversations?filtered=true");
     expect(
       body.conversations?.map(({ id, list, blocked }) => [id, list, blocked]),
     ).toEqual([
@@ -79,15 +93,15 @@ describe("what is served", () => {
       [1, "main", false],
     ]);
     // Ids count up, so anyone can guess one that the list left out.
-    expect((await get(path, "/v1/texts?conversation=1")).status).toBe(200);
+    expect((await reply("/v1/texts?conversation=1")).status).toBe(200);
     for (const id of [2, 3, 4, 5, 6]) {
       const url = `/v1/texts?conversation=${id}`;
       for (const asked of ["", "&filtered=false"]) {
-        const refused = await get(path, url + asked);
+        const refused = await reply(url + asked);
         expect([refused.status, refused.body.error]).toEqual([403, "filtered"]);
         expect(JSON.stringify(refused.body)).not.toContain("Made-up");
       }
-      const served = await get(path, `${url}&filtered=true`);
+      const served = await reply(`${url}&filtered=true`);
       expect(idsOf(served.body.texts)).toEqual([id]);
     }
   });
@@ -356,8 +370,7 @@ describe("pages", () => {
   });
 
   test("hold no more than 50 conversations or 200 texts", async () => {
-    const path = `${temporary.home}/many.db`;
-    const many = chatDb(path);
+    const many = empty();
     // At once, because hundreds of single writes take seconds on a busy Mac.
     many.writer.run("BEGIN");
     many.handle(1, "+12025550101");
@@ -377,7 +390,7 @@ describe("pages", () => {
       ["?limit=51", undefined],
       ["?limit=2000", undefined],
     ] as const) {
-      const { body } = await get(path, `/v1/conversations${limit}`);
+      const { body } = await reply(`/v1/conversations${limit}`);
       expect(body.conversations?.length, limit).toBe(served);
     }
     for (const [limit, served] of [
@@ -386,7 +399,7 @@ describe("pages", () => {
       ["&limit=201", undefined],
       ["&limit=2000", undefined],
     ] as const) {
-      const { body } = await get(path, `/v1/texts?conversation=2000${limit}`);
+      const { body } = await reply(`/v1/texts?conversation=2000${limit}`);
       expect(body.texts?.length, limit).toBe(served);
     }
   });
@@ -394,17 +407,11 @@ describe("pages", () => {
 
 describe("what is refused", () => {
   test("bad queries, before anything is read", async () => {
-    let reads = 0;
-    const count = Effect.sync(() => {
-      reads++;
-    });
-    const counting = Messages.of({
-      check: count,
-      conversations: () => Effect.as(count, []),
-      thread: () => Effect.as(count, null),
-    });
-    expect((await ask(counting, "/v1/texts?conversation=1")).status).toBe(404);
-    expect(reads).toBe(1);
+    // Whatever tries to read says so.
+    fs.chmodSync(file.path, 0o000);
+    for (const url of ["/v1/conversations", "/v1/texts?conversation=1"]) {
+      expect((await reply(url)).body.error, url).toBe("accessNotGranted");
+    }
     for (const url of [
       ...[
         "limit=51",
@@ -441,14 +448,12 @@ describe("what is refused", () => {
         "conversation=1&filtered=yes",
       ].map((query) => `/v1/texts?${query}`),
     ]) {
-      const { status, body } = await ask(counting, url);
+      const { status, body } = await reply(url);
       expect([status, body.error], url).toEqual([400, "badRequest"]);
     }
-    expect(reads).toBe(1);
   });
 
   test("unknown conversations, routes, methods and hosts", async () => {
-    const messages = messagesAt(file.path);
     for (const [status, error, url, how] of [
       [404, "notFound", "/v1/texts?conversation=999", {}],
       [404, "notFound", "/v1/contacts", {}],
@@ -458,11 +463,11 @@ describe("what is refused", () => {
       [403, "forbiddenHost", "/v1/health", { host: "localhost.evil.example" }],
       [403, "forbiddenHost", "/v1/health", { host: "x", method: "POST" }],
     ] as const) {
-      const { body, ...refused } = await ask(messages, url, how);
+      const { body, ...refused } = await reply(url, how);
       expect([refused.status, body.error], url).toEqual([status, error]);
     }
     for (const host of ["127.0.0.1", "LOCALHOST", "localhost:8080"]) {
-      const { status } = await ask(messages, "/v1/health", { host });
+      const { status } = await reply("/v1/health", { host });
       expect(status, host).toBe(200);
     }
   });

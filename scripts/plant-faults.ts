@@ -23,14 +23,16 @@ const bloodTest = (name: string): Check => ({
   failed: new RegExp(`fail .*assert failed in .*rehearsal\\.${name}`),
 });
 const bun = (file: string, name: string): Check => ({
-  commands: [`bun --no-env-file test tests/${file}.test.ts`],
+  commands: [
+    `bun --no-env-file test ./tests/${file}.test.ts -t ${name.replaceAll(" ", ".")}`,
+  ],
   failed: new RegExp(`^\\(fail\\) (.* > )?${name}`, "m"),
 });
 /** The same for a test that starts the finished, signed Messages reader. */
 const finished = (name: string, file = "messages-reader"): Check => ({
   commands: [
     "bun --no-env-file src/main.ts build messages",
-    `bun --no-env-file test tests/${file}.test.ts -t ${name.replaceAll(" ", ".")}`,
+    ...bun(file, name).commands,
   ],
   failed: bun(file, name).failed,
 });
@@ -86,9 +88,10 @@ const SANDBOX =
   "(a running reader reaches Apple's services|the rules refuse real attempts too)";
 /** What the installer asks before it puts a Messages reader in place. */
 const PROBE = "holds every protection that the installer asks for";
-const HANDS =
-  "hands its engine no argument, setting, folder or open file of its own";
-const GATE = "blood/messages/engine.blood";
+const SYSTEM_LOG = "is its only one, also about a damaged database";
+/** Two layers keep a write out, so the test tries each one alone. */
+const ONLY_READS =
+  "may only read, by its authorizer and by how it opens the file";
 /** The name alone adds no call, and the call alone does not build. */
 const SAVE = {
   file: "blood/calendar/package.blood",
@@ -160,52 +163,86 @@ const PLANTS: ReadonlyArray<Plant> = [
   ),
   plant(
     "the Messages database is opened for writing",
-    "src/messages/store.ts",
-    "?mode=ro`,\n          {\n            readOnly: true,",
-    "?mode=rw`,\n          {\n            readOnly: false,",
-    bun("messages-store", "may only read, by its authorizer"),
+    "blood/messages/sqlite.blood",
+    "READ_ONLY: i32 = 0x41",
+    "READ_ONLY: i32 = 0x42",
+    rehearsed("messages-store", ONLY_READS),
+    {
+      file: "blood/messages/sqlite.blood",
+      from: 'address.push("?mode=ro")',
+      to: 'address.push("?mode=rw")',
+    },
   ),
   plant(
     "query_only is off",
-    "src/messages/sql.ts",
+    "blood/messages/sql.blood",
     '"PRAGMA query_only = 1"',
     '"PRAGMA query_only = 0"',
-    bun("messages-store", "may only read, by its authorizer"),
+    bun("messages-store", "are the listed ones, and each one only reads"),
   ),
   plant(
     "SQLite lets the Messages reader open another file",
-    "src/messages/store.ts",
-    "constants.SQLITE_OK : constants.SQLITE_DENY",
-    "constants.SQLITE_OK : constants.SQLITE_OK",
-    bun("messages-store", "may only read, by its authorizer"),
+    "blood/messages/sqlite.blood",
+    "if step == 20 ||",
+    "if step == 24 || step == 20 ||",
+    rehearsed("messages-store", ONLY_READS),
+  ),
+  plant(
+    "nobody asks SQLite to refuse what does more than read",
+    "blood/messages/store.blood",
+    "    database.allow_only_reading()?\n",
+    "",
+    rehearsed("messages-store", ONLY_READS),
   ),
   plant(
     "the Messages reader takes texts in any encoding",
-    "src/messages/store.ts",
-    'if (stored?.encoding !== "UTF-8") {',
-    'if (stored?.encoding === "") {',
-    bun("messages-store", "with texts in another encoding gives no data"),
+    "blood/messages/store.blood",
+    '== .Some("UTF-8")',
+    '!= .Some("")',
+    finished("with texts in another encoding gives no data", "messages-store"),
   ),
   plant(
     "nobody looks whether query_only came on",
-    "src/messages/store.ts",
-    "if (setting?.query_only !== 1n) {",
-    "if (setting?.query_only === 9n) {",
-    bun("messages-store", "reads nothing when query_only did not come on"),
+    "blood/messages/store.blood",
+    "rows.integer(0)? == 1\n",
+    "rows.integer(0)? != 9\n",
+    rehearsed(
+      "messages-store",
+      "reads nothing when query_only did not come on",
+    ),
   ),
   plant(
     "a statement marks the texts as read",
-    "src/messages/sql.ts",
+    "blood/messages/sql.blood",
     '"SELECT 1 FROM message LIMIT 1"',
     '"UPDATE message SET is_read = 1"',
     bun("messages-store", "are the listed ones, and each one only reads"),
   ),
   plant(
     "a statement stands outside the list",
-    "src/messages/store.ts",
-    "  return database;\n});",
-    '  database.exec("DELETE FROM message");\n  return database;\n});',
+    "blood/messages/store.blood",
+    "    limit(database)?\n    database\n",
+    '    limit(database)?\n    database.do("DELETE FROM message")?\n    database\n',
     bun("messages-store", "are all that the reader runs"),
+  ),
+  ...[
+    [
+      "a request that worked",
+      "    defer database.close()\n    database.do(PROBE)?\n",
+      "    database.do(PROBE)?\n",
+    ],
+    ["one that failed", "    errdefer database.close()\n", ""],
+  ].map(([what = "", from = "", to = ""]) =>
+    plant(
+      `the Messages database stays open after ${what}`,
+      "blood/messages/store.blood",
+      from,
+      to,
+      finished(
+        "is closed after each request, also after one that failed",
+        "messages-store",
+      ),
+    ),
   ),
   plant(
     "a reader answers POST",
@@ -237,21 +274,11 @@ const PLANTS: ReadonlyArray<Plant> = [
     binaries("calendar: permissions"),
   ),
   plant(
-    "the Messages reader lists a folder",
-    "src/messages/model.ts",
-    'import { read } from "../message-text.ts";',
-    'import { readdirSync } from "node:fs";\nimport { read } from "../message-text.ts";\nexport const all = () => readdirSync("/");',
-    bun(
-      "messages-source",
-      "each file reaches out of the reader only through the listed modules",
-    ),
-  ),
-  plant(
-    "the Messages reader runs one more file of this repository",
-    "src/messages/model.ts",
-    'import { read } from "../message-text.ts";',
-    'import { read } from "../message-text.ts";\nimport "../no-crash-reports.ts";',
-    bun("messages-source", "the reader is made of these files"),
+    "the Messages reader may list a folder",
+    "blood/messages/package.blood",
+    '"memcpy", ',
+    '"memcpy", "opendir", ',
+    bun("blood-source", CALLS),
   ),
   plant(
     "the module for texts needs another one",
@@ -264,14 +291,14 @@ const PLANTS: ReadonlyArray<Plant> = [
     ),
   ),
   plant(
-    "the gate of the Messages reader opens a file",
-    GATE,
-    '        let _ = Launch.go_to(c"/")?\n',
-    '        let _ = Launch.go_to(c"/")?\n        let _ = Launch.open(c"/etc/hosts", 0, 0)?\n',
+    "the Messages reader may make the file that it opens",
+    "blood/messages/sqlite.blood",
+    "Sqlite.open(at, mut raw, READ_ONLY, .None)",
+    "Sqlite.open(at, mut raw, 0x46, .None)",
     bun("blood-source", OPENS),
   ),
   plant(
-    "the gate of the Messages reader may reach files through Blood",
+    "the Messages reader may reach files through Blood",
     "blood/messages/package.blood",
     "caps: []",
     "caps: [.Fs]",
@@ -280,149 +307,56 @@ const PLANTS: ReadonlyArray<Plant> = [
   // The Messages reader runs nobody else's code.
   ...[
     [
-      "gets a setting",
-      "    let settings: [u64; 1] = [0]\n",
-      '    let settings: [u64; 2] = [service.c_text("MADE_UP=1")?.as_ptr(), 0]\n',
-    ],
-    [
       "runs outside the sandbox",
-      "        service.enter(engine_rules(home, program))?\n",
+      "blood/service/start.blood",
+      "    enter(database_rules(database))?\n",
       "",
-    ],
-    ...[
-      [
-        "may ask one more service of macOS",
-        '(allow mach-lookup (global-name \\"com.apple.pasteboard.1\\"))',
-      ],
-      ["may start programs", "(allow process-fork process-exec*)"],
-      ["may reach the network", "(allow network*)"],
-      ["may see the name and size of every file", "(allow file-read-metadata)"],
-    ].map(([what = "", rule = ""]) => [
-      what,
-      "\\n(allow sysctl-read",
-      `\\n${rule}\\n(allow sysctl-read`,
-    ]),
-  ].map(([what = "", from = "", to = ""]) =>
-    plant(`the engine ${what}`, GATE, from, to, finished(PROBE)),
-  ),
-  // macOS applies its rule only with System Integrity Protection, which is off
-  // where these faults are planted for a pull request. So this looks for the call.
-  plant(
-    "macOS gets no rule for the engine",
-    GATE,
-    "        Launch.require(mut attributes, requirement, requirement.len())\n",
-    "        0\n",
-    binaries("mac-readers-messages: imports"),
-  ),
-  plant(
-    "the gate takes any program for its engine",
-    GATE,
-    "Launch.ask(process, CODE_OF, mut found, 20) == 0 && found[0..20] == code",
-    "Launch.ask(process, CODE_OF, mut found, 20) < 99",
-    finished(PROBE),
-  ),
-  plant(
-    "the gate keeps its permission in use",
-    "blood/messages/main.blood",
-    '    service.enter("(version 1)\\n(deny default)\\n")?\n',
-    "",
-    finished(PROBE),
-  ),
-  ...[
-    [
-      "gets the files that the reader was started with",
-      "FLAGS: i16 = 0x4040",
-      "FLAGS: i16 = 0x0040",
-      HANDS,
-    ],
-    [
-      "stays in the folder that the reader was started in",
-      'Launch.go_to(c"/")?',
-      'Launch.go_to(c".")?',
-      HANDS,
+      PROBE,
     ],
     [
       "goes on when macOS refuses its sandbox",
-      "        service.enter(engine_rules(home, program))?\n",
-      "        try { service.enter(engine_rules(home, program))? } catch { service.Stop { .. } => () }\n",
+      "blood/service/start.blood",
+      "    enter(database_rules(database))?\n",
+      "    try { enter(database_rules(database))? } catch { Stop { .. } => () }\n",
       "does not start when macOS refuses its sandbox",
     ],
-  ].map(([what = "", from = "", to = "", name = ""]) =>
-    plant(`the engine ${what}`, GATE, from, to, finished(name)),
-  ),
-  plant(
-    "the engine gets a setting of whoever starts the reader",
-    GATE,
-    "    let settings: [u64; 1] = [0]\n",
-    `    let settings: [u64; 2] = [0, 0]
-    if service.Mac.setting(c"NODE_OPTIONS") is .Some(setting) {
-        let words: [u8; 1024] = [0; 1024]
-        let _ = service.Mac.copy_text(mut words, setting, 1024)
-        settings[0] = service.c_text("NODE_OPTIONS=\${service.text_before_zero(words)}")?.as_ptr()
-    }
-`,
-    finished(HANDS),
-    {
-      file: GATE,
-      from: "socket: i32) -> i32 needs { Launch, std.mem.Arena }",
-      to: "socket: i32) -> i32 needs { Launch, service.Mac, std.mem.Arena }",
-    },
-  ),
-  plant(
-    "the engine goes on without its gate",
-    "src/messages/gate.ts",
-    '  process.stdin.on("end", () => process.exit(0));\n',
-    "",
-    finished("ends as a whole, whichever of the two ends"),
-  ),
-  ...[
     [
-      "holds Bun's debugger",
-      "src/build-messages.ts",
-      "trim: { remove: REMOVE },",
-      'trim: { remove: REMOVE.filter((part) => part !== "inspector") }, inspector: true,',
-    ],
-    [
-      "loads .env from the folder it starts in",
-      "src/build-messages.ts",
-      "      aot: true,\n",
-      "      aot: true,\n      autoloadDotenv: true,\n",
-    ],
-    [
-      "is a normal program from Bun, which is Bun itself on request",
-      "src/build-messages.ts",
-      '    compile: {\n      outfile: "./reader",\n',
-      '    compile: { outfile: "./reader" },\n    ignored: {\n',
-    ],
-    [
-      "and its gate let a debugger in, by their signature",
+      "lets a debugger in, by its signature",
       "src/install.ts",
       '  "runtime",\n',
       '  "library",\n',
+      PROBE,
     ],
     [
-      "and its gate have a right that they do not need, by their signature",
+      "has a right that it does not need, by its signature",
       "src/install.ts",
-      `: []),
-];
-
-const sign`,
-      `: ["--entitlements", \`\${ROOT}/blood/contacts/Entitlements.plist\`]),
-];
-
-const sign`,
+      'reader === "calendar" || reader === "contacts"\n    ? ["--entitlements", `${ROOT}/blood/${reader}/Entitlements.plist`]',
+      'reader !== "reminders"\n    ? ["--entitlements", `${ROOT}/blood/contacts/Entitlements.plist`]',
+      PROBE,
     ],
-  ].map(([what = "", file = "", from = "", to = ""]) =>
-    plant(`the engine ${what}`, file, from, to, finished(PROBE)),
-  ),
-  plant(
-    "the Messages reader is built with whichever Bun the user has",
-    "src/install.ts",
-    '    PINNED_BUN,\n    [\n      "run",',
-    '    process.execPath,\n    [\n      "run",',
-    bun(
-      "install",
-      "takes the pinned packages and Bun, and signs with the certificate the user names",
+    [
+      "leaves SQLite to write to the system log",
+      "blood/messages/main.blood",
+      "    choose_settings()?\n",
+      "",
+      SYSTEM_LOG,
+    ],
+    [
+      "lets whoever starts it make SQLite log",
+      "blood/messages/sqlite.blood",
+      'c"SQLITE_ENABLE_LOGGING", c"0", 1)',
+      'c"SQLITE_ENABLE_LOGGING", c"0", 0)',
+      SYSTEM_LOG,
+      "    if settings is .Some(first) { let _ = Sqlite.overwrite(first, [0u8; 8], 8) }\n",
+    ],
+  ].map(([what = "", file = "", from = "", to = "", name = "", gone = ""]) =>
+    plant(
+      `the Messages reader ${what}`,
+      file,
+      from,
+      to,
+      finished(name),
+      ...(gone === "" ? [] : [{ file, from: gone, to: "" }]),
     ),
   ),
   plant(
@@ -467,8 +401,8 @@ const sign`,
   plant(
     "the Messages reader listens on a network port too",
     "blood/messages/main.blood",
-    "    let _ = Launch.close(listener)\n",
-    "    let _ = Launch.close(listener)\n    try { let _ = service.Sockets.listen(service.Sockets.socket(2, 1, 0)?, 1)? } catch { std.os.Errno { .. } => () }\n",
+    "    choose_settings()?\n",
+    "    choose_settings()?\n    try { let _ = service.Sockets.listen(service.Sockets.socket(2, 1, 0)?, 1)? } catch { std.os.Errno { .. } => () }\n",
     finished("listens on its socket and nowhere else"),
   ),
   plant(
@@ -614,6 +548,19 @@ const sign`,
       "(allow file-write-data$shm)",
       "(allow file-write-data$shm)\\n(allow signal)",
     ],
+    ...[
+      [
+        "ask one more service of macOS",
+        '(allow mach-lookup (global-name \\"com.apple.pasteboard.1\\"))',
+      ],
+      ["start programs", "(allow process-fork process-exec*)"],
+      ["reach the network", "(allow network*)"],
+      ["see the name and size of every file", "(allow file-read-metadata)"],
+    ].map(([what = "", rule = ""]) => [
+      what,
+      "(allow file-write-data$shm)",
+      `(allow file-write-data$shm)\\n${rule}`,
+    ]),
   ].map(([what = "", from = "", to = ""]) =>
     plant(
       `Messages may ${what}`,
@@ -625,7 +572,7 @@ const sign`,
   ),
   plant(
     "SQLite puts texts in a temporary file",
-    "src/messages/sql.ts",
+    "blood/messages/sql.blood",
     '"PRAGMA temp_store = MEMORY"',
     '"PRAGMA temp_store = FILE"',
     finished("a large database reads"),
@@ -763,58 +710,25 @@ const sign`,
       ),
     ),
   ),
-  ...[
+  ...(
     [
-      "a message text",
-      "logged(method, url, reply);",
-      "logged(method, url, reply);\n  log(reply.body);",
-    ],
-    [
-      "the person asked about",
-      "`GET ${path} ${status}`",
-      "`GET ${url} ${status}`",
-    ],
-    [
-      "a path that the Messages reader does not know",
-      'method === "GET" && ROUTES.includes(path)',
-      'method === "GET"',
-    ],
-  ].map(([what = "", from = "", to = ""]) =>
-    plant(
-      `${what} in the log, when it runs`,
-      "src/messages/answer.ts",
-      from,
-      to,
-      finished("holds known paths and nothing else of a request or a text"),
-    ),
-  ),
-  plant(
-    "a request that Bun cannot read leaves no line in the log",
-    "src/messages/serve.ts",
-    '  logged("", "", reply);\n',
-    "",
-    finished("holds known paths and nothing else of a request or a text"),
-  ),
-  plant(
-    "Bun's own words about a crash in the log",
-    GATE,
-    "Launch.give(mut files, 1, 2)",
-    "Launch.give(mut files, 2, 2)",
-    finished("the Messages reader reports no crash to anyone", "crash"),
-  ),
-  plant(
-    "the words of an error in the Messages reader's log",
-    "src/messages/no-words.ts",
-    'process.on("uncaughtException", stop);\n',
-    "",
-    bun("messages-failure", "never puts its words in the log"),
-  ),
-  plant(
-    "a reply of the Messages reader in its log, behind a comment",
-    "src/messages/answer.ts",
-    "  logged(method, url, reply);\n",
-    "  logged(method, url, reply);\n  /* Once. */ log(reply.body);\n",
-    bun("messages-source", "the log lines are the listed ones"),
+      [
+        "source",
+        "blood/service/serve.blood",
+        '{ log(reader, "GET $path ${reply.status}") }',
+        '{ log(reader, "GET $path ${reply.status}"); log(reader, reply.body) }',
+        bun("blood-source", LOGS),
+      ],
+      [
+        "finished program",
+        "blood/messages/main.blood",
+        "{ request => route(request) }",
+        "{ request => { let reply = route(request); service.log(READER, reply.body); reply } }",
+        finished("holds known paths and nothing else of a request or a text"),
+      ],
+    ] as const
+  ).map(([where, file, from, to, check]) =>
+    plant(`a message text in the log, in the ${where}`, file, from, to, check),
   ),
   // A failure never looks like an empty answer.
   plant(
@@ -899,24 +813,34 @@ const sign`,
   ),
   plant(
     "SQLite's own words reach the agent",
-    "src/messages/store.ts",
-    "detail: `Error code ${errcode}: ${errstr}` })",
-    "detail: `reading chat.db failed: ${message} ${errcode} ${errstr}` })",
-    bun("messages-store", "that is damaged is described without what it holds"),
+    "blood/messages/sqlite.blood",
+    '"Error code $code: ${words(Sqlite.name(code))}"',
+    '"Error code $code: $message"',
+    finished(
+      "that is damaged is described without what it holds",
+      "messages-store",
+    ),
   ),
   plant(
     "the health check calls every problem a missing permission",
-    "src/messages/routes.ts",
-    'Effect.catchTag("AccessDenied", () =>',
-    "Effect.catch(() =>",
-    bun("messages-store", "that is locked is no missing permission"),
+    "blood/messages/routes.blood",
+    "Failed.Broken { detail } => fail .Broken { detail }",
+    "Failed.Broken { .. } => service.Reply.health(READER, .Denied)",
+    finished("that is locked is no missing permission", "messages-store"),
   ),
   plant(
     "a missing permission is called something else",
-    "src/messages/store.ts",
-    ": new AccessDenied(),",
-    ': new ReadFailed({ detail: "no reason" }),',
-    bun("messages-store", "that may not be opened is denied"),
+    "blood/messages/sqlite.blood",
+    "        fail .Denied\n",
+    '        fail .Broken { detail: "no reason" }\n',
+    finished("that may not be opened is denied", "messages-store"),
+  ),
+  plant(
+    "a missing database is called a missing permission",
+    "blood/messages/sqlite.blood",
+    "code == 2,",
+    "code == 99,",
+    finished("that is missing is no missing permission", "messages-store"),
   ),
   plant(
     "doctor sends the user to System Settings for a broken database",
@@ -969,21 +893,21 @@ const sign`,
   ...[
     [
       "unknown senders are listed unasked",
-      "src/messages/routes.ts",
-      'raw === undefined || raw === "false"\n    ? Effect.succeed(false)\n    : raw === "true"',
-      'raw === "false"\n    ? Effect.succeed(false)\n    : raw === undefined || raw === "true"',
+      "blood/messages/routes.blood",
+      'query.filtered ?? "false"',
+      'query.filtered ?? "true"',
     ],
     [
       "blocked people are listed unasked",
-      "src/messages/sql.ts",
+      "blood/messages/sql.blood",
       " AND COALESCE(c.is_blackholed, 0) = 0))",
       "))",
     ],
     [
       "a filtered conversation is read by a guessed id",
-      "src/messages/routes.ts",
-      "if (thread.filtered && !filtered) {",
-      "if (thread.filtered && !filtered && conversation === 0) {",
+      "blood/messages/routes.blood",
+      "if thread.filtered && !filtered {",
+      "if thread.filtered && !filtered && conversation == 0 {",
     ],
   ].map(([label = "", file = "", from = "", to = ""]) =>
     plant(
@@ -991,10 +915,32 @@ const sign`,
       file,
       from,
       to,
-      bun(
-        "messages-routes",
+      finished(
         "filtered and blocked conversations are served only on request",
+        "messages-routes",
       ),
+    ),
+  ),
+  ...[
+    ["misses the word for a code in capitals", "text.lower()", "text.clone()"],
+    ["misses a code of five characters", "len >= 5 &&", "len >= 6 &&"],
+    [
+      "judges a code with the marks of attachments in it",
+      'stored.replace("\\u{FFFC}", "")',
+      "stored.clone()",
+    ],
+    [
+      "judges a text to a bank and a person as a person's",
+      "if !is_person(address) { return false } }; !to.is_empty()",
+      "if is_person(address) { return true } }; false",
+    ],
+  ].map(([what = "", from = "", to = ""]) =>
+    plant(
+      `the filter for codes in the Messages reader ${what}`,
+      "blood/messages/text.blood",
+      from,
+      to,
+      rehearsed("message-text", "reads random texts in the same way"),
     ),
   ),
   ...[
@@ -1047,7 +993,7 @@ const sign`,
     "src/no-crash-reports.ts",
     'text("0")',
     'text("1")',
-    finished("the command reports no crash to anyone", "crash"),
+    bun("crash", "the command reports no crash to anyone"),
   ),
   plant(
     "the warning about other people's text is gone",
@@ -1178,10 +1124,20 @@ const sign`,
     '      "--sign",\n      identity.slice(0, 0) || "-",',
     bun(
       "install",
-      "takes the pinned packages and Bun, and signs with the certificate the user names",
+      "takes the pinned compiler, leaves the Messages reader out of the others, and signs with the certificate the user names",
     ),
   ),
   // The compiler.
+  plant(
+    "the source of the Messages reader is there when another reader is built",
+    "src/blood.ts",
+    "    yield* leaveOutMessages(copy);\n",
+    "",
+    bun(
+      "install",
+      "takes the pinned compiler, leaves the Messages reader out of the others, and signs with the certificate the user names",
+    ),
+  ),
   plant(
     "a compiler with another checksum builds the readers",
     "src/blood.ts",
@@ -1204,8 +1160,8 @@ const sign`,
     ],
     [
       "the new program is started before it is in place",
-      "      yield* put(program, paths.binary(reader));\n      yield* fs.writeFileString(paths.agent(reader), agent);\n    }\n    yield* launchd.load(paths.agent(reader));",
-      "      yield* fs.writeFileString(paths.agent(reader), agent);\n      if (!(yield* fs.exists(paths.binary(reader)))) yield* put(program, paths.binary(reader));\n    }\n    yield* launchd.load(paths.agent(reader));\n    yield* put(program, paths.binary(reader));",
+      "      yield* put(program, paths.binary(reader));\n      yield* fs.writeFileString(paths.agent(reader), agent);\n",
+      "      yield* fs.writeFileString(paths.agent(reader), agent);\n      if (yield* fs.exists(paths.binary(reader))) yield* launchd.load(paths.agent(reader));\n      yield* put(program, paths.binary(reader));\n",
     ],
   ].map(([label = "", from = "", to = ""]) =>
     plant(
@@ -1236,9 +1192,12 @@ const output = Effect.fnUntraced(function* (command: string, cwd: string) {
   );
 }, Effect.scoped);
 
-/** Runs a check's commands and gives what the one that failed printed. */
-const failure = Effect.fnUntraced(function* (check: Check, cwd: string) {
-  for (const command of check.commands) {
+/** Runs `commands` and gives what the one that failed printed. */
+const failure = Effect.fnUntraced(function* (
+  commands: ReadonlyArray<string>,
+  cwd: string,
+) {
+  for (const command of commands) {
     const { text, code } = yield* output(command, cwd);
     if (code !== 0) {
       return text;
@@ -1307,7 +1266,7 @@ const tryPlant = Effect.fnUntraced(function* (
       { concurrency: 1 },
     );
   yield* write(planted);
-  const printed = yield* failure(check, copy).pipe(
+  const printed = yield* failure(check.commands, copy).pipe(
     Effect.ensuring(Effect.orDie(write(clean))),
   );
   const caught = printed !== undefined && check.failed.test(printed);
@@ -1327,18 +1286,17 @@ const lane = Effect.fnUntraced(function* (
   plants: ReadonlyArray<Plant>,
 ) {
   const copy = yield* makeCopy(name);
-  const checks = new Map(
-    plants.map(({ check }) => [check.commands.join(), check] as const),
-  );
+  // Each command once. A build comes before every test that starts what it makes.
+  const commands = [...new Set(plants.flatMap(({ check }) => check.commands))];
   const control = Effect.forEach(
-    checks.values(),
-    (check) =>
-      failure(check, copy).pipe(
+    commands,
+    (command) =>
+      failure([command], copy).pipe(
         Effect.filterOrFail(
           (printed) => printed === undefined,
           (printed) =>
             new PlantsFailed({
-              message: `The unchanged copy fails ${check.commands.join(" and ")}:\n${printed?.slice(-3000)}`,
+              message: `The unchanged copy fails ${command}:\n${printed?.slice(-3000)}`,
             }),
         ),
       ),

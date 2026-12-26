@@ -1,0 +1,71 @@
+/// The conversations and texts that the reader serves, and how a row of the database becomes one.
+/// Codes are removed from a text before it is cut.
+namespace messages
+
+/// The longest text served, in characters. A longer one is cut and marked `truncated`.
+priv const MAX_TEXT_CHARACTERS: u64 = 4000
+
+@derive(std.Json)
+pub struct Conversation {
+    @std.Json(rename_all: "camelCase") pub id: i64, pub is_group: bool, pub list: str, pub blocked: bool, pub group_name: Option<str>
+    /// The other participants' phone numbers, email addresses or sender names.
+    pub participants: Vec<str>
+    /// The newest text's service and time.
+    pub service: str, pub last_text_at: str
+    pub unread_count: i64
+}
+
+@derive(std.Json)
+pub struct Text {
+    @std.Json(rename_all: "camelCase") pub id: i64, pub sent_at: str, pub from_me: bool
+    /// The sender's address, or null for a text that the user sent.
+    pub sender: Option<str>, pub service: str
+    /// Whether the user has read it, or null for a text that the user sent.
+    pub is_read: Option<bool>
+    /// Null when `text_status` is not `text`.
+    pub text: Option<str>, pub text_status: str, pub truncated: bool, pub attachments: Vec<Attachment>
+}
+
+/// Which list Messages shows a conversation in, from `chat.is_filtered`.
+priv fn list_of(code: Option<i64>) -> str {
+    match code ?? 0 { 0 => "main", 1 => "unknownSenders", 2 => "junk", _ => "other" }
+}
+
+priv fn service_of(name: Option<str>) -> str {
+    let .Some(stored) = name else { return "other" }
+    match service.trimmed(stored) { "iMessage" => "iMessage", "SMS" => "SMS", "rcs" => "RCS", "RCS" => "RCS", "iMessageLite" => "satellite", _ => "other" }
+}
+
+pub fn RawConversation.served(move raw: RawConversation) -> Conversation fails { Failed } {
+    let RawConversation { id, group_name, list, blocked, people, at, service: name, unread, participants } = move raw
+    Conversation {
+        id, is_group: people > 1, list: list_of(list), blocked: (blocked ?? 0) == 1, group_name: service.unless_blank(group_name)
+        participants, service: service_of(name), last_text_at: iso(at)?, unread_count: unread
+    }
+}
+
+/// The first characters of `text`, and whether that leaves something out.
+priv fn cut(text: str) -> (str, bool) {
+    let at: u64 = 0
+    for _ in 0..MAX_TEXT_CHARACTERS {
+        if at >= text.len() { return (text.clone(), false) }
+        at = at + std.text.decode_char(text, at).len
+    }
+    (text[0..at].clone(), at < text.len())
+}
+
+/// `participants` are the conversation's other participants. The rule for codes depends on who
+/// wrote the text.
+pub fn RawText.served(move raw: RawText, participants: Vec<str>) -> Text fails { Failed } {
+    let RawText { id, at, from_me, sender, service: name, is_read, text, body, attachments } = move raw
+    let writer: Writer = if from_me { .User { to: participants.clone() } } else { .Other { from: sender.clone() } }
+    let (text, text_status, truncated) = match read(text, body, writer) {
+        .Text { text } => { let (served, truncated) = cut(text); (Option<str>.Some(served), "text", truncated) }
+        .Code => (Option<str>.None, "codeRemoved", false)
+        .Unreadable => (Option<str>.None, "unreadable", false)
+    }
+    Text {
+        id, sent_at: iso(at)?, from_me, sender: if from_me { .None } else { sender }, service: service_of(name)
+        is_read: if from_me { .None } else { .Some(is_read) }, text, text_status, truncated, attachments
+    }
+}

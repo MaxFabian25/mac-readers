@@ -1,0 +1,198 @@
+/// What a text in the Messages database says, and whether an agent may see it. [[read]] is the one
+/// way from a row of the database to a body. `src/message-text.ts` says the same in TypeScript for
+/// another repository, and `tests/message-text.test.ts` asks both the same.
+namespace messages
+
+/// Who wrote a text, which decides how strict the rule for codes is. A text between people is
+/// judged less strictly, so naming the wrong writer can show a code.
+pub enum Writer {
+    /// The user, to the other participants of the conversation. `to` holds all of them, because
+    /// one that is no person makes the rule strict.
+    User { to: Vec<str> }
+    /// Someone else, with the address that Messages has for them.
+    Other { from: Option<str> }
+}
+
+@derive(Eq, Show)
+pub enum Read {
+    Text { text: str }
+    /// It looks like it holds a sign-in or payment code.
+    Code
+    /// It could not be decoded.
+    Unreadable
+}
+
+/// The body of a text without its attachment marks. `text` and `archive` are the columns `text`
+/// and `attributedBody` in `message`, as stored: the second is read when the first is empty or not
+/// UTF-8. Messages marks each attachment's place in the body with U+FFFC.
+pub fn read(text: Option<Vec<u8>>, archive: Option<Vec<u8>>, writer: Writer) -> Read {
+    let .Some(stored) = stored(text, archive) else { return .Unreadable }
+    let body = stored.replace("\u{FFFC}", "")
+    if holds_code(body, !is_from_person(writer)) { .Code } else { .Text { text: body } }
+}
+
+priv fn stored(text: Option<Vec<u8>>, archive: Option<Vec<u8>>) -> Option<str> {
+    let is_empty = match text { .Some(bytes) => bytes.is_empty(), .None => true }
+    if !is_empty { if text is .Some(bytes) { if utf8(bytes) is .Some(plain) { return .Some(plain) } } }
+    if archive is .Some(bytes) { return archived(bytes) }
+    if is_empty { .Some("") } else { .None }
+}
+
+/// The `attributedBody` column is an `NSAttributedString` that `NSArchiver` wrote in Apple's
+/// `typedstream` format. The archive starts with 04 0b "streamtyped" and the version 81 e8 03. The
+/// string's text is the first C string in it: the type descriptor 84 01 2b, a length, and that many
+/// UTF-8 bytes. A length byte below 81 is the length; 81 is followed by a little-endian 16-bit
+/// number, and 82 by a 32-bit one. Any other shape gives nothing: this never guesses at a text.
+priv fn archived(archive: [u8]) -> Option<str> {
+    let header: [u8; 16] = [0x04, 0x0B, 0x73, 0x74, 0x72, 0x65, 0x61, 0x6D, 0x74, 0x79, 0x70, 0x65, 0x64, 0x81, 0xE8, 0x03]
+    let string: [u8; 3] = [0x84, 0x01, 0x2B]
+    if !std.bytes.starts_with(archive, header) { return .None }
+    let at: u64 = 16
+    while at < archive.len() && !std.bytes.starts_with(archive[at..archive.len()], string) { at = at + 1 }
+    // The byte after the mark, which a cut can have taken with the mark.
+    at = at + 3
+    if at >= archive.len() { return .None }
+    let tag = archive[at]
+    let start = at + 1
+    let len = tag.to_u64()
+    if tag >= 0x81 {
+        if tag > 0x82 { return .None }
+        start = if tag == 0x81 { at + 3 } else { at + 5 }
+        if start > archive.len() { return .None }
+        len = 0
+        for i in at + 1..start { len = len | (archive[i].to_u64() << ((i - at - 1) * 8)) }
+    }
+    if len > archive.len() - start { return .None }
+    utf8(archive[start..start + len])
+}
+
+/// Words that mark a code in a person's text, in English and Danish. A word counts where it starts
+/// a word, so `verif` also matches `verification` and `code` matches `codes`.
+priv const CODE_WORDS: [str; 21] = [
+    "2fa", "adgangskode", "bekræft", "code", "engangskode", "kode", "log in", "log-in", "logge ind", "logging in", "login"
+    "one-time", "otp", "passcode", "password", "pin", "sign in", "sign-in", "signin", "sikkerhedskode", "verif"
+]
+
+priv fn has_code_word(lower: str) -> bool {
+    let is_inside = false
+    let at: u64 = 0
+    while at < lower.len() {
+        let next = std.text.decode_char(lower, at)
+        if !is_inside { for word in CODE_WORDS { if lower.matches_at(at, word) { return true } } }
+        is_inside = std.text.is_alphanumeric(next.c)
+        at = at + next.len
+    }
+    false
+}
+
+/// An email address, or a phone number of at least 8 digits with an optional leading `+`. Anything
+/// else is a short code or a named sender such as a bank's.
+priv fn is_person(address: str) -> bool {
+    let first: u64 = if address.starts_with("+") { 1 } else { 0 }
+    if address.len() >= first + 8 && all_digits(address, first, address.len()) { return true }
+    let (local, domain) = service.halves(address, "@")
+    !local.is_empty() && domain.contains(".")
+}
+
+priv fn all_digits(text: [u8], from: u64, to: u64) -> bool {
+    for i in from..to { if !std.text.is_ascii_digit(text[i]) { return false } }
+    true
+}
+
+/// A text that the user sent is judged as a person's only when everyone it went to is a person.
+priv fn is_from_person(writer: Writer) -> bool {
+    match writer {
+        .User { to } => { for address in to { if !is_person(address) { return false } }; !to.is_empty() }
+        .Other { from } => match from { .Some(address) => is_person(address), .None => false }
+    }
+}
+
+/// Every kind of dash as `-`, and each kind of white space outside ASCII as a plain space.
+priv fn plain(text: str) -> str {
+    let plain = ""
+    for c in text.chars() {
+        if (c >= 0x2010 && c <= 0x2015) || c == 0x2212 { plain.push("-") }
+        else if c >= 128 && std.text.is_whitespace(c) { plain.push(" ") }
+        else { plain.push_scalar(c) }
+    }
+    plain
+}
+
+/// True when `raw` must not be served. Any digits in the shape of a code are enough from a short
+/// number or a named sender, and so is a link beside a code word. A person's text also needs a code
+/// word, unless it is nothing but six digits. MitID is Denmark's national sign-in.
+priv fn holds_code(raw: str, from_other: bool) -> bool {
+    let text = plain(raw)
+    let lower = text.lower()
+    if lower.contains("mitid") || is_six_digits(service.trimmed(text)) { return true }
+    let code_word = has_code_word(lower)
+    ((from_other || code_word) && has_digit_run(text, code_word)) || (code_word && (has_mixed_code(text) || (from_other && lower.contains("://"))))
+}
+
+/// `482913`, or `482-913` with any one character between the halves.
+priv fn is_six_digits(text: str) -> bool {
+    let bytes: [u8] = text
+    let len = bytes.len()
+    (len == 6 && all_digits(bytes, 0, 6)) || (len == 7 && bytes[3] < 128 && all_digits(bytes, 0, 3) && all_digits(bytes, 4, 7) && !all_digits(bytes, 3, 4))
+}
+
+/// True when `text` holds five to ten capital letters and digits together, with some of each, such
+/// as `A7K93Q` or `A7K-93Q`.
+priv fn has_mixed_code(text: [u8]) -> bool {
+    let capitals: u64 = 0
+    let digits: u64 = 0
+    let has_other = false
+    for i in 0..text.len() + 1 {
+        let byte = if i < text.len() { text[i] } else { 0 }
+        if std.text.is_ascii_digit(byte) { digits = digits + 1 }
+        else if std.text.is_ascii_upper(byte) { capitals = capitals + 1 }
+        else if std.text.is_ascii_lower(byte) { has_other = true }
+        else if byte != '-' {
+            let len = capitals + digits
+            if !has_other && capitals > 0 && digits > 0 && len >= 5 && len <= 10 { return true }
+            capitals = 0
+            digits = 0
+            has_other = false
+        }
+    }
+    false
+}
+
+/// Goes through `text` by groups of digits and what stands between them. Whole groups only: never
+/// take the first eight digits of a longer number.
+priv fn has_digit_run(text: [u8], code_word: bool) -> bool {
+    let joined: u64 = 0
+    let possible_phone = false
+    let before: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let end = end_of_group(text, at)
+        let len = end - at
+        let is_number = std.text.is_ascii_digit(text[at])
+        let is_joint = len == 1 && (text[at] == ' ' || text[at] == '-')
+        // 482.913, and not a price such as 12.50.
+        let is_dot = len == 1 && text[at] == '.' && before == 3 && end < text.len() && end_of_group(text, end) - end == 3
+        if is_number && len >= 4 && len <= 8 { return true }
+        if is_number && len < 4 { joined = joined + len }
+        else if !is_joint && !is_dot {
+            if is_split_code(joined, possible_phone) { return true }
+            joined = 0
+            possible_phone = !code_word && text[end - 1] == '+'
+        }
+        before = len
+        at = end
+    }
+    is_split_code(joined, possible_phone)
+}
+
+/// Where the digits, or the other bytes, that start at `from` end.
+priv fn end_of_group(text: [u8], from: u64) -> u64 {
+    let end = from + 1
+    while end < text.len() && std.text.is_ascii_digit(text[end]) == std.text.is_ascii_digit(text[from]) { end = end + 1 }
+    end
+}
+
+/// Joining groups of at most three digits reaches four to six digits first. Further groups, such as
+/// an amount, cannot undo that match. Without a code word, allow a longer international number such as
+/// `+45 12 34 56 78`.
+priv fn is_split_code(digits: u64, possible_phone: bool) -> bool { digits >= 4 && !(possible_phone && digits >= 9 && digits <= 15) }

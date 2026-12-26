@@ -34,7 +34,7 @@ You ask your agent: "Is anything in the way of dinner on Thursday?" It calls `re
 
 You need a Mac with Apple silicon and macOS 15 or later, [Bun](https://bun.sh) 1.5.0 or later, and Apple's command line tools of version 16.3 or later (`xcode-select --install`). For an older Mac, see [Older Macs](#older-macs).
 
-The readers are built on your own Mac from code that you can read. They are written in [Blood](https://github.com/anomalyco/blood), except for the part that reads your messages, which is written in TypeScript with [Effect](https://effect.website). Two things come ready-made: the Blood compiler, which the first build downloads, and Bun's own part of the program that reads your messages. The checksums of both are pinned in this repository.
+The readers are built on your own Mac from code that you can read. They are written in [Blood](https://github.com/anomalyco/blood). The command that installs them and serves your agent is written in TypeScript with [Effect](https://effect.website). The first build downloads the Blood compiler ready-made, and its checksum is pinned in this repository.
 
 1. Download, build and start the readers. The installer checks with GitHub that your copy matches the `tested` branch, which advances after all the checks pass. Leave out the readers you don't want:
 
@@ -45,7 +45,7 @@ The readers are built on your own Mac from code that you can read. They are writ
    bun run mac-readers install calendar reminders contacts messages
    ```
 
-2. Allow each reader to read its app. For Calendar, Reminders and Contacts, macOS asks you. For Messages it never asks, so the command prints what to do: you add `mac-readers-messages` to the Full Disk Access list in System Settings. Leave out `mac-readers-messages-engine` beside it, which is safe only without a permission of its own.
+2. Allow each reader to read its app. For Calendar, Reminders and Contacts, macOS asks you. For Messages it never asks, so the command prints what to do: you add `mac-readers-messages` to the Full Disk Access list in System Settings.
 
 3. Connect your agent:
 
@@ -58,7 +58,7 @@ The readers are built on your own Mac from code that you can read. They are writ
 
 If something doesn't work, run `~/.mac-readers/bin/mac-readers doctor`. It lets each reader try a read, and says whether that worked and what to do if it didn't. It shows none of your data.
 
-To update, run `git pull --ff-only` in the same folder and then repeat the last two commands of step 1. If you cloned `main`, run `git fetch origin` and `git switch tested` first. A reader that hasn't changed keeps running and keeps its permission as long as you install from the same folder. A new version of Bun on your Mac changes no reader, because the Messages reader is built with a Bun of its own.
+To update, run `git pull --ff-only` in the same folder and then repeat the last two commands of step 1. If you cloned `main`, run `git fetch origin` and `git switch tested` first. A reader that hasn't changed keeps running and keeps its permission as long as you install from the same folder. A new version of Bun on your Mac changes no reader.
 
 To remove everything, run `~/.mac-readers/bin/mac-readers uninstall`, or add the name of one reader to remove only that one. The folder you downloaded, the entries in System Settings and the server in your agent stay until you remove them yourself.
 
@@ -106,7 +106,6 @@ Any program that runs under your own account on the Mac can ask the readers the 
 - When an update changes a reader, or when you install from another folder, the reader loses its permission, because it is signed without a paid Apple certificate. macOS then asks you again, and you add the Messages reader to the Full Disk Access list again. An update of Apple's command line tools can change a reader too, the next time you install. If you have a certificate, add `--sign "NAME"` to `install` each time, and the permission stays.
 - The tests ran on macOS 15, 26 and 27 with made-up data. Nobody has tried these readers on real data yet. They replace readers in Rust that were tried on the real data of one Mac with macOS 27, and both gave the same answers on the same made-up data.
 - Blood is a new language, and its compiler is an early version. A mistake in the compiler could end up in a reader. The tests therefore also try the finished programs.
-- The Messages reader takes about 42 MB on disk and 35 MB of memory, because it holds the parts of Bun that it runs on.
 
 ## Contributing
 

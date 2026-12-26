@@ -11,7 +11,7 @@ import {
   test as temporary,
   useTemporaryHome,
 } from "./fakes.ts";
-import { databaseIn, ENGINE_PROGRAM, PROGRAM } from "./reader.ts";
+import { databaseIn, PROGRAM } from "./reader.ts";
 
 useTemporaryHome();
 
@@ -63,7 +63,6 @@ test("a made-up text reaches an agent through the finished programs", async () =
   makeDatabase();
   fs.mkdirSync(paths().bin, { recursive: true });
   fs.copyFileSync(PROGRAM, paths().binary("messages"));
-  fs.copyFileSync(ENGINE_PROGRAM, paths().engine);
   const log = `${temporary.home}/log`;
   const tried = await isProtected();
   if (!tried) {

@@ -1,17 +1,16 @@
 // The finished, signed Messages reader in a home of its own. It is the only
 // reader that a test may start, because the others ask macOS for a permission.
-import { expect } from "bun:test";
+import { afterEach, beforeEach, expect } from "bun:test";
 import * as fs from "node:fs";
 import { connect } from "node:net";
+import { dirname } from "node:path";
 import { BUILT } from "../src/install.ts";
-import { ENGINE, pathsIn } from "../src/readers.ts";
+import { pathsIn } from "../src/readers.ts";
 import { readBody } from "./chat-db.ts";
 import { test as temporary } from "./fakes.ts";
 
-/** `bun run check build` makes both: the program that holds the permission, and
- * the one that it starts. */
+/** `bun run check build` makes it. */
 export const PROGRAM = `${BUILT}/mac-readers-messages`;
-export const ENGINE_PROGRAM = `${BUILT}/${ENGINE}`;
 
 /** The made-up database of the reader in `home`. */
 export const databaseIn = (home: string) => `${home}/Library/Messages/chat.db`;
@@ -37,19 +36,6 @@ export const request = (line: string) =>
 export const output = async (...command: ReadonlyArray<string>) => {
   const child = Bun.spawn([...command], { stdout: "pipe", stderr: "ignore" });
   return (await new Response(child.stdout).text()).trim();
-};
-
-/** Whether the process `pid` ends within some seconds. */
-export const ends = async (pid: number) => {
-  for (let left = 100; left > 0; left--) {
-    try {
-      process.kill(pid, 0);
-    } catch {
-      return true;
-    }
-    await Bun.sleep(50);
-  }
-  return false;
 };
 
 /** Starts `command` in the temporary home with `env` and nothing else in its
@@ -91,28 +77,64 @@ export const start = (
   };
 };
 
-/** Starts the finished reader. */
+/** Starts the finished reader, which reads the made-up database in `home`. */
 export const startReader = ({
   env = {},
   command = [PROGRAM],
+  home = temporary.home,
 }: {
   env?: Record<string, string>;
   command?: Array<string>;
+  home?: string;
 } = {}) => {
   expect(fs.existsSync(PROGRAM), "run `bun run check build` first").toBe(true);
-  const { home } = temporary;
   const socket = pathsIn(home).socket("messages");
-  const started = start(command, env, `${home}/output`, `${home}/log`);
+  const started = start(
+    command,
+    { ...env, HOME: home },
+    `${home}/output`,
+    `${home}/log`,
+  );
   return {
     ...started,
     socket,
     output: () => fs.readFileSync(`${home}/output`, "utf8"),
-    /** The process that reads. The one that was started only starts it. */
-    engine: async () =>
-      Number(await output("/usr/bin/pgrep", "-P", String(started.child.pid))),
-    get: async (path: string) => {
-      const reply = await fetch(`http://localhost${path}`, { unix: socket });
-      return { status: reply.status, body: readBody(await reply.text()) };
+    /** Sends `GET url` with `Host: localhost`, or what `how` says instead. */
+    get: async (
+      url: string,
+      { method = "GET", host = "localhost" }: How = {},
+    ) => {
+      const reply = await send(
+        socket,
+        `${method} ${url} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`,
+      );
+      const [head = "", body = ""] = reply.split("\r\n\r\n");
+      return { status: Number(head.slice(9, 12)), body: readBody(body) };
     },
+  };
+};
+interface How {
+  readonly method?: string;
+  readonly host?: string;
+}
+
+/** Gives each test of the calling file a reader that runs, on the database at
+ * `path`. It opens that anew for each request, so a test may put another there. */
+export const useReader = () => {
+  let reader: ReturnType<typeof startReader>;
+  beforeEach(async () => {
+    fs.mkdirSync(dirname(databaseIn(temporary.home)), { recursive: true });
+    reader = startReader();
+    expect(await reader.starts(), reader.log()).toBe(true);
+  });
+  afterEach(() => reader[Symbol.asyncDispose]());
+  return {
+    get path() {
+      return databaseIn(temporary.home);
+    },
+    get pid() {
+      return reader.child.pid;
+    },
+    get: (url: string, how?: How) => reader.get(url, how),
   };
 };
