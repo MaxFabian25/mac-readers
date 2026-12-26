@@ -272,6 +272,41 @@ describe("Calendar", () => {
     expect([short?.start, short?.end]).toEqual(["2026-12-10", "2026-12-10"]);
   });
 
+  // The reply has a day for these and a time in UTC for the others, so their
+  // texts are in another order.
+  test("lists events by when they start, also all-day ones", async () => {
+    for (const [zone, offset] of [
+      ["Europe/Paris", "+01:00"],
+      ["America/Los_Angeles", "-08:00"],
+    ] as const) {
+      const at = (time: string) => seconds(`2026-12-${time}:00${offset}`);
+      calendar.hold({
+        zone,
+        events: [
+          event({
+            id: "whole 11th",
+            allDay: true,
+            start: at("11T00:00"),
+            end: at("12T00:00"),
+          }),
+          event({ id: "evening", start: at("10T20:00"), end: at("10T21:00") }),
+          event({ id: "night", start: at("10T00:30"), end: at("10T01:00") }),
+          event({
+            id: "whole 10th",
+            allDay: true,
+            start: at("10T00:00"),
+            end: at("11T00:00"),
+          }),
+        ],
+      });
+      const { body } = await calendar.get(WEEK);
+      expect(
+        body.events?.map(({ id }) => id),
+        zone,
+      ).toEqual(["whole 10th", "night", "evening", "whole 11th"]);
+    }
+  });
+
   test("leaves out a cancelled event and one without a real date", async () => {
     expect(await served(event({ status: "cancelled" }))).toBeUndefined();
     expect(await served(event({ start: 1e18 }))).toBeUndefined();
