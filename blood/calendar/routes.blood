@@ -49,10 +49,12 @@ priv fn window(query: str) -> (service.Instant, service.Instant) fails { service
 
 priv fn events(query: str) -> service.Reply needs { Source, MacZone } fails { apple.Nothing, service.Refused } {
     let (from, to) = window(query)?
+    let found = Source.events(from.unix(), to.unix())?
+    // Before the times are text, because an all-day event then has only a day.
+    found.sort_by { a, b => a.start_unix.cmp(b.start_unix) }
     let events: Vec<Event> = []
-    for raw in move Source.events(from.unix(), to.unix())? { if (move raw).served() is .Some(event) { events.push(event) } }
+    for raw in move found { if (move raw).served() is .Some(event) { events.push(event) } }
     if events.is_empty() && Source.calendars()?.is_empty() { return no_calendars() }
-    events.sort_by { a, b => a.start.cmp(b.start) }
     service.Reply.ok(EventList { version: service.API_VERSION, from: from.iso(), to: to.iso(), events })
 }
 
