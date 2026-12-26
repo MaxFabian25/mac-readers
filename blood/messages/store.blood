@@ -42,16 +42,26 @@ priv fn Database.do(database: Database, statement: str) needs { Sqlite, service.
     while rows.next()? {}
 }
 
-/// Limits a connection to reading, and fails when that or the schema is not as expected.
+priv fn is_query_only(database: Database) -> bool needs { Sqlite, service.Mac } fails { Failed } {
+    let rows = database.run(QUERY_ONLY, [])?
+    defer rows.end()
+    rows.next()? && rows.integer(0)? == 1
+}
+
+priv fn is_in_utf8(database: Database) -> bool needs { Sqlite, service.Mac } fails { Failed } {
+    let rows = database.run(ENCODING, [])?
+    defer rows.end()
+    rows.next()? && rows.text(0)? == .Some("UTF-8")
+}
+
+/// Limits a connection to reading, and fails when that or the schema is not as expected. Each
+/// statement ends before the next one, because SQLite calls a database in another encoding locked
+/// when it first reads it beside an open statement.
 pub fn limit(database: Database) needs { Sqlite, service.Mac } fails { Failed } {
     database.do(QUERY_ONLY_ON)?
     database.do(TEMPORARY_IN_MEMORY)?
-    let setting = database.run(QUERY_ONLY, [])?
-    defer setting.end()
-    if !setting.next()? || setting.integer(0)? != 1 { fail .Broken { detail: "query_only stayed off" } }
-    let encoding = database.run(ENCODING, [])?
-    defer encoding.end()
-    if !encoding.next()? || encoding.text(0)? != .Some("UTF-8") { fail .Broken { detail: "its texts are not in UTF-8" } }
+    if !is_query_only(database)? { fail .Broken { detail: "query_only stayed off" } }
+    if !is_in_utf8(database)? { fail .Broken { detail: "its texts are not in UTF-8" } }
     database.allow_only_reading()?
     for statement in [PROBE, CONVERSATIONS, PARTICIPANTS, CONVERSATION, TEXTS, ATTACHMENTS] { database.run(statement, [])?.end() }
 }

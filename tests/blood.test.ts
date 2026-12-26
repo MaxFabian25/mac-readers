@@ -46,6 +46,8 @@ test("the downloads use the user's proxy and the build gets no setting", async (
             exists: () => Effect.succeed(true),
             remove: () => Effect.void,
             copy: () => Effect.void,
+            readFileString: () => Effect.succeed(""),
+            writeFileString: () => Effect.void,
           }),
           ConfigProvider.layer(
             ConfigProvider.fromEnv({

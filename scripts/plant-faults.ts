@@ -197,15 +197,15 @@ const PLANTS: ReadonlyArray<Plant> = [
   plant(
     "the Messages reader takes texts in any encoding",
     "blood/messages/store.blood",
-    '!= .Some("UTF-8")',
-    '== .Some("")',
+    '== .Some("UTF-8")',
+    '!= .Some("")',
     finished("with texts in another encoding gives no data", "messages-store"),
   ),
   plant(
     "nobody looks whether query_only came on",
     "blood/messages/store.blood",
-    "setting.integer(0)? != 1 {",
-    "setting.integer(0)? == 9 {",
+    "rows.integer(0)? == 1\n",
+    "rows.integer(0)? != 9\n",
     rehearsed(
       "messages-store",
       "reads nothing when query_only did not come on",
