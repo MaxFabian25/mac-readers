@@ -12,18 +12,24 @@ const MARKER = "made-up-text-7f3a";
 /** Starts `program` with Bun and the reader's log in the place where the gate
  * puts it. */
 const withLog = (...program: ReadonlyArray<string>) => {
-  const log = `${temporary.home}/log`;
-  fs.writeFileSync(log, "");
-  const child = Bun.spawn([process.execPath, ...program], {
-    stdio: ["ignore", "pipe", "pipe", "ignore", Bun.file(log)],
+  fs.writeFileSync(`${temporary.home}/log`, "");
+  return Bun.spawn([process.execPath, ...program], {
+    stdio: [
+      "ignore",
+      "pipe",
+      "pipe",
+      "ignore",
+      Bun.file(`${temporary.home}/log`),
+    ],
   });
-  return { child, log: () => fs.readFileSync(log, "utf8") };
 };
+const log = () => fs.readFileSync(`${temporary.home}/log`, "utf8");
 
 describe("a failure that nobody planned for", () => {
   test("is a 500 without its words, and the reader keeps serving", async () => {
     const socket = `${temporary.home}/test.sock`;
-    const { child, log } = withLog(
+    // Ends with the test, also when a check fails.
+    await using child = withLog(
       `${import.meta.dir}/failing.ts`,
       socket,
       MARKER,
@@ -54,7 +60,7 @@ describe("a failure that nobody planned for", () => {
         program,
         `import "${import.meta.dir}/../src/messages/no-words.ts";\n${how};\n`,
       );
-      const { child, log } = withLog(program);
+      const child = withLog(program);
       const said = await Promise.all([
         new Response(child.stdout).text(),
         new Response(child.stderr).text(),

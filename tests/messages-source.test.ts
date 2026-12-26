@@ -16,8 +16,8 @@ const sources = (() => {
       return;
     }
     const source = fs.readFileSync(`${SRC}/${path}`, "utf8");
-    // Without comments, which may name anything.
-    const code = source.replace(/^\s*(?:\/\/|\/?\*).*$/gm, "");
+    // Without comments, which may name anything, and with the code behind them.
+    const code = source.replace(/^\s*\/\/.*$|[ \t]*\/\*[\s\S]*?\*\//gm, "");
     found.set(path, code);
     for (const [, at = ""] of code.matchAll(/(?:from|import) "(\.[^"]+)"/g)) {
       visit(new URL(at, `file:///${path}`).pathname.slice(1));
