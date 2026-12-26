@@ -5,7 +5,7 @@ Package {
     deps: [Dep { name: "service", allow_ffi: true }]
     ffi: Ffi {
         symbols: [
-            "_NSGetEnviron", "access", "memcpy",
+            "_NSGetEnviron", "access", "mac_readers_only_reading", "memcpy",
             "sqlite3_bind_int64", "sqlite3_busy_timeout", "sqlite3_close", "sqlite3_column_blob",
             "sqlite3_column_bytes", "sqlite3_column_int64", "sqlite3_column_type", "sqlite3_errmsg",
             "sqlite3_errstr", "sqlite3_extended_errcode", "sqlite3_finalize", "sqlite3_open_v2",

@@ -23,7 +23,7 @@ pub struct RawConversation {
 /// An attachment's file name and type, never its contents or place on disk. The type is the
 /// MIME type, or Apple's name for it when that is missing.
 @derive(std.Json)
-pub struct Attachment { pub name: Option<str>, @std.Json(name: "type") pub kind: Option<str> }
+pub struct Attachment { pub name: Option<str>, @std.Json(rename: "type") pub kind: Option<str> }
 
 /// A `message` row that is a text.
 pub struct RawText {
@@ -51,7 +51,7 @@ priv fn limited(database: Database) needs { Sqlite, service.Mac } fails { Failed
     if !setting.next()? || setting.integer(0)? != 1 { fail .Broken { detail: "query_only stayed off" } }
     let encoding = database.run(ENCODING, [])?
     defer encoding.end()
-    if !encoding.next()? || !encoding.is_word(0, "UTF-8") { fail .Broken { detail: "its texts are not in UTF-8" } }
+    if !encoding.next()? || encoding.text(0)? != .Some("UTF-8") { fail .Broken { detail: "its texts are not in UTF-8" } }
     database.allow_only_reading()?
     for statement in [PROBE, CONVERSATIONS, PARTICIPANTS, CONVERSATION, TEXTS, ATTACHMENTS] { database.run(statement, [])?.end() }
 }

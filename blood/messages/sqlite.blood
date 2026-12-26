@@ -6,7 +6,7 @@ pub extern service Sqlite {
     fn open(address: std.ffi.CStr, mut database: Option<std.ffi.Ptr<u8>>, how: i32, system: Option<std.ffi.CStr>) -> i32 = "sqlite3_open_v2"
     fn close(database: std.ffi.Ptr<u8>) -> i32 = "sqlite3_close"
     fn wait(database: std.ffi.Ptr<u8>, milliseconds: i32) -> i32 = "sqlite3_busy_timeout"
-    fn authorize(database: std.ffi.Ptr<u8>, by: Option<Authorizer>, with: Option<std.ffi.Ptr<u8>>) -> i32 = "sqlite3_set_authorizer"
+    fn authorize(database: std.ffi.Ptr<u8>, by: Option<std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, i32, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>) -> i32>>, with: Option<std.ffi.Ptr<u8>>) -> i32 = "sqlite3_set_authorizer"
     fn prepare(database: std.ffi.Ptr<u8>, @ptr statement: [u8], len: i32, mut prepared: Option<std.ffi.Ptr<u8>>, rest: Option<std.ffi.Ptr<u8>>) -> i32 = "sqlite3_prepare_v2"
     fn set(prepared: std.ffi.Ptr<u8>, at: i32, value: i64) -> i32 = "sqlite3_bind_int64"
     fn step(prepared: std.ffi.Ptr<u8>) -> i32 = "sqlite3_step"
@@ -23,10 +23,8 @@ pub extern service Sqlite {
     fn settings() -> std.ffi.Ptr<u8> = "_NSGetEnviron"
     fn copy_address(mut to: Option<std.ffi.Ptr<u8>>, from: std.ffi.Ptr<u8>, len: u64) -> std.ffi.Ptr<u8> = "memcpy"
     fn overwrite(to: std.ffi.Ptr<u8>, @ptr from: [u8], len: u64) -> std.ffi.Ptr<u8> = "memcpy"
-    @c_symbol("mac_readers_only_reading") fn only_reading() -> Authorizer
+    @c_symbol("mac_readers_only_reading") fn only_reading() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, i32, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>) -> i32>
 }
-
-pub type Authorizer = std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, i32, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>) -> i32>
 
 /// Why nothing was read.
 @derive(Eq, Show)
@@ -100,7 +98,7 @@ pub fn Database.open(path: str) -> Database needs { Sqlite } fails { Failed } {
 
 pub fn Database.close(database: Database) needs { Sqlite } { let _ = Sqlite.close(database.raw) }
 
-pub fn Database.allow_only_reading(database: Database) needs { Sqlite } fails { Failed } {
+pub fn Database.allow_only_reading(database: Database) needs { Sqlite, service.Mac } fails { Failed } {
     if Sqlite.authorize(database.raw, .Some(Sqlite.only_reading()), .None) != 0 { fail database.problem() }
 }
 
@@ -160,10 +158,10 @@ pub fn Rows.integer(rows: Rows, column: i32) -> i64 needs { Sqlite } fails { Fai
     number
 }
 
-/// Bytes, or nothing for NULL.
+/// The bytes of a text or a blob, or nothing for NULL.
 pub fn Rows.bytes(rows: Rows, column: i32) -> Option<Vec<u8>> needs { Sqlite } fails { Failed } {
     match Sqlite.kind(rows.prepared, column) {
-        4 => ()
+        3 | 4 => ()
         5 => return .None
         _ => fail of_another_kind()
     }
