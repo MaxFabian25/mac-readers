@@ -19,11 +19,10 @@ const sources = (() => {
     // Without comments, which may name anything.
     const code = source.replace(/^\s*(?:\/\/|\/?\*).*$/gm, "");
     found.set(path, code);
-    for (const [, at = ""] of code.matchAll(/ from "(\.[^"]+)"|import "\./g)) {
+    for (const [, at = ""] of code.matchAll(/(?:from|import) "(\.[^"]+)"/g)) {
       visit(new URL(at, `file:///${path}`).pathname.slice(1));
     }
   };
-  visit("messages/no-words.ts");
   visit("messages/main.ts");
   return found;
 })();

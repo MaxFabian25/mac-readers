@@ -245,6 +245,13 @@ const PLANTS: ReadonlyArray<Plant> = [
     ),
   ),
   plant(
+    "the Messages reader runs one more file of this repository",
+    "src/messages/model.ts",
+    'import { read } from "../message-text.ts";',
+    'import { read } from "../message-text.ts";\nimport "../no-crash-reports.ts";',
+    bun("messages-source", "the reader is made of these files"),
+  ),
+  plant(
     "the module for texts needs another one",
     "src/message-text.ts",
     "/** Who wrote a text,",
@@ -1319,6 +1326,11 @@ const lane = Effect.fnUntraced(function* (
 const program = Effect.gen(function* () {
   const words = (yield* (yield* Stdio.Stdio).args).join(" ");
   const plants = PLANTS.filter(({ label }) => label.includes(words));
+  if (plants.length === 0) {
+    return yield* new PlantsFailed({
+      message: `No planted fault has "${words}" in its label, so nothing was checked.`,
+    });
+  }
   yield* blood(["--version"]);
   const lanes = Object.entries(
     Object.groupBy(plants, ({ check: { commands } }) =>
