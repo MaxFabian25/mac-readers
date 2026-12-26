@@ -199,6 +199,47 @@ describe("what the tools return", () => {
     ]);
   });
 
+  // The Contacts reader refuses a whole request for one of the others, and then
+  // nobody in the list would have a name.
+  test("names for the addresses that the Contacts reader takes", async () => {
+    const longest = `${"a".repeat(238)}@example.invalid`;
+    const taken = ["+12025550101", "one+two@example.invalid", longest];
+    const names = fakeReader("contacts", { "/v1/names": example("names") });
+    fakeReader("messages", {
+      "/v1/conversations": () =>
+        Response.json({
+          version: 1,
+          conversations: [
+            {
+              id: 1,
+              isGroup: true,
+              list: "main",
+              blocked: false,
+              groupName: null,
+              participants: [
+                ...taken,
+                "+one@example.invalid",
+                `a${longest}`,
+                "+12",
+                "one@example",
+                "one@.example.invalid",
+              ],
+              service: "iMessage",
+              lastTextAt: "2026-12-10T23:59:00.000Z",
+              unreadCount: 0,
+            },
+          ],
+          next: null,
+        }),
+    });
+    expect(await call("list_conversations")).toMatchObject({
+      contactNames: "added",
+    });
+    expect(names).toEqual([
+      `GET /v1/names?${taken.map((handle) => `handle=${handle}`).join("&")}`,
+    ]);
+  });
+
   test("filtered conversations only when the agent asks for them", async () => {
     const asked = fakeReader("messages", {
       "/v1/conversations": example("conversations"),
