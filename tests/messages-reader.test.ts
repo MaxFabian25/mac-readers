@@ -15,6 +15,7 @@ import type { ChatDb } from "./chat-db.ts";
 import { test as temporary, useTemporaryHome } from "./fakes.ts";
 import {
   databaseIn,
+  ends,
   ENGINE_PROGRAM,
   output,
   PROGRAM,
@@ -34,19 +35,6 @@ beforeEach(() => {
   file.chat(1, { name: "Made-up group" });
   file.add({ id: 1, chat: 1, date: ns(DAY), text: SECRET });
 });
-
-/** Whether the process `pid` ends within some seconds. */
-const ends = async (pid: number) => {
-  for (let left = 100; left > 0; left--) {
-    try {
-      process.kill(pid, 0);
-    } catch {
-      return true;
-    }
-    await Bun.sleep(50);
-  }
-  return false;
-};
 
 describe("the program", () => {
   test("holds every protection that the installer asks for", async () => {

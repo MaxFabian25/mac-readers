@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import { createServer } from "node:net";
 import { chatDb } from "./chat-db.ts";
 import { paths, test as temporary, useTemporaryHome } from "./fakes.ts";
-import { databaseIn, request, send, startReader } from "./reader.ts";
+import { databaseIn, ends, request, send, startReader } from "./reader.ts";
 
 useTemporaryHome();
 
@@ -96,14 +96,16 @@ describe("the socket", () => {
       `another process already listens on ${socket}`,
     );
     expect(await health()).toEndWith(HEALTH);
-    // A reader that is killed leaves its socket behind.
+    // A reader that is killed leaves its socket behind. Its engine listens there
+    // until it notices.
+    const engine = await first.engine();
     first.child.kill("SIGKILL");
-    await first.child.exited;
+    expect(await ends(engine)).toBe(true);
     expect(fs.lstatSync(socket).isSocket(), "nothing was left").toBe(true);
     await using second = startReader();
-    expect(await second.starts()).toBe(true);
+    expect(await second.starts(), second.log()).toBe(true);
     expect(await health()).toEndWith(HEALTH);
-  });
+  }, 20_000);
 
   test("leaves a file in its place alone", async () => {
     makeFolder();
