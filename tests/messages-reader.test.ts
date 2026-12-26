@@ -135,6 +135,13 @@ describe("the program", () => {
       `${home}/.mac-readers/run/messages.sock`,
       `${home}/log`,
     ]);
+    // It leaves nothing else in the home.
+    expect(fs.readdirSync(home).sort()).toEqual([
+      ".mac-readers",
+      "Library",
+      "log",
+      "output",
+    ]);
   }, 20_000);
 
   test("does not start when macOS refuses its sandbox", async () => {
