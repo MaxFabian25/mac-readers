@@ -1,0 +1,184 @@
+/// The SQLite that is part of macOS. Blood has a SQLite of its own, `pkg/bsqlite`, but no
+/// authorizer in it, which is what lets a connection only read.
+namespace messages
+
+pub extern service Sqlite {
+    fn open(address: std.ffi.CStr, mut database: Option<std.ffi.Ptr<u8>>, how: i32, system: Option<std.ffi.CStr>) -> i32 = "sqlite3_open_v2"
+    fn close(database: std.ffi.Ptr<u8>) -> i32 = "sqlite3_close"
+    fn wait(database: std.ffi.Ptr<u8>, milliseconds: i32) -> i32 = "sqlite3_busy_timeout"
+    fn authorize(database: std.ffi.Ptr<u8>, by: Option<Authorizer>, with: Option<std.ffi.Ptr<u8>>) -> i32 = "sqlite3_set_authorizer"
+    fn prepare(database: std.ffi.Ptr<u8>, @ptr statement: [u8], len: i32, mut prepared: Option<std.ffi.Ptr<u8>>, rest: Option<std.ffi.Ptr<u8>>) -> i32 = "sqlite3_prepare_v2"
+    fn set(prepared: std.ffi.Ptr<u8>, at: i32, value: i64) -> i32 = "sqlite3_bind_int64"
+    fn step(prepared: std.ffi.Ptr<u8>) -> i32 = "sqlite3_step"
+    fn kind(prepared: std.ffi.Ptr<u8>, column: i32) -> i32 = "sqlite3_column_type"
+    fn integer(prepared: std.ffi.Ptr<u8>, column: i32) -> i64 = "sqlite3_column_int64"
+    fn bytes(prepared: std.ffi.Ptr<u8>, column: i32) -> Option<std.ffi.Ptr<u8>> = "sqlite3_column_blob"
+    fn len(prepared: std.ffi.Ptr<u8>, column: i32) -> i32 = "sqlite3_column_bytes"
+    fn finish(prepared: std.ffi.Ptr<u8>) -> i32 = "sqlite3_finalize"
+    fn code(database: std.ffi.Ptr<u8>) -> i32 = "sqlite3_extended_errcode"
+    fn message(database: std.ffi.Ptr<u8>) -> std.ffi.Ptr<u8> = "sqlite3_errmsg"
+    fn name(code: i32) -> std.ffi.Ptr<u8> = "sqlite3_errstr"
+    fn exists(path: std.ffi.CStr, how: i32) -> i32 fails { std.os.Errno } = "access"
+    fn copy(@ptr mut to: [u8], from: std.ffi.Ptr<u8>, len: u64) -> std.ffi.Ptr<u8> = "memcpy"
+    fn settings() -> std.ffi.Ptr<u8> = "_NSGetEnviron"
+    fn copy_address(mut to: Option<std.ffi.Ptr<u8>>, from: std.ffi.Ptr<u8>, len: u64) -> std.ffi.Ptr<u8> = "memcpy"
+    fn overwrite(to: std.ffi.Ptr<u8>, @ptr from: [u8], len: u64) -> std.ffi.Ptr<u8> = "memcpy"
+    @c_symbol("mac_readers_only_reading") fn only_reading() -> Authorizer
+}
+
+pub type Authorizer = std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, i32, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>) -> i32>
+
+/// Why nothing was read.
+@derive(Eq, Show)
+pub enum Failed {
+    /// macOS refused to open the file, which needs Full Disk Access.
+    Denied
+    /// A statement names a table or column that the database lacks. `detail` holds SQLite's
+    /// message, which names it.
+    SchemaChanged { detail: str }
+    /// Any other reason, in fixed words that hold nothing from the database.
+    Broken { detail: str }
+}
+
+/// SQLite asks about each step of a statement when it prepares one. This allows
+/// `SQLITE_READ`, `SQLITE_SELECT`, `SQLITE_FUNCTION` and `SQLITE_RECURSIVE` with `SQLITE_OK`,
+/// and refuses the rest, such as a write, `ATTACH` or a setting, with `SQLITE_DENY`.
+@c_fn("mac_readers_only_reading")
+pub fn only_reading(_: Option<std.ffi.Ptr<u8>>, step: i32, _: Option<std.ffi.Ptr<u8>>, _: Option<std.ffi.Ptr<u8>>, _: Option<std.ffi.Ptr<u8>>, _: Option<std.ffi.Ptr<u8>>) -> i32 {
+    if step == 20 || step == 21 || step == 31 || step == 33 { 0 } else { 1 }
+}
+
+/// Empties this program's environment. SQLite obeys settings that write each statement or a
+/// copy of the database somewhere, and whoever starts the reader chooses them.
+pub fn forget_settings() needs { Sqlite } {
+    let settings: Option<std.ffi.Ptr<u8>> = .None
+    let _ = Sqlite.copy_address(mut settings, Sqlite.settings(), 8)
+    if settings is .Some(first) { let _ = Sqlite.overwrite(first, [0u8; 8], 8) }
+}
+
+@derive(Copy) pub struct Database { pub raw: std.ffi.Ptr<u8> }
+
+/// `SQLITE_OPEN_READONLY` and `SQLITE_OPEN_URI`.
+priv const READ_ONLY: i32 = 0x41
+
+/// The address of the file at `path`. `?`, `#` and `%` in a folder's name stay part of the path.
+priv fn address(path: str) -> str {
+    let address = "file:"
+    for i in 0..path.len() {
+        let byte = path.byte(i)
+        if std.text.is_ascii_alnum(byte) || byte == '/' || byte == '.' || byte == '-' || byte == '_' { address.push_byte(byte) }
+        else { address.push("%"); address.push_hex_u64(byte.to_u64(), 2) }
+    }
+    address.push("?mode=ro")
+    address
+}
+
+priv fn is_missing(path: str) -> bool needs { Sqlite, std.mem.Arena } {
+    // `F_OK` and `ENOENT`.
+    try { let _ = Sqlite.exists(std.ffi.CStr.from_str(path)?, 0)?; false } catch { std.os.Errno { code } => code == 2, std.Malformed { .. } => false }
+}
+
+/// The caller must end it with [[Database.close]].
+pub fn Database.open(path: str) -> Database needs { Sqlite } fails { Failed } {
+    provide { std.mem.Arena } {
+        let raw: Option<std.ffi.Ptr<u8>> = .None
+        let at = try { std.ffi.CStr.from_str(address(path))? } catch { std.Malformed { .. } => fail .Broken { detail: "its path holds a zero byte" } }
+        let code = Sqlite.open(at, mut raw, READ_ONLY, .None)
+        let .Some(raw) = raw else { fail .Broken { detail: "SQLite has no memory" } }
+        if code == 0 {
+            // While Messages holds a lock.
+            let _ = Sqlite.wait(raw, 2000)
+            return Database { raw }
+        }
+        // Only the file itself is opened so far, so this is macOS's answer. What fails from
+        // here on is the database's doing and no missing permission.
+        let _ = Sqlite.close(raw)
+        if is_missing(path) { fail .Broken { detail: "there is no such file" } }
+        fail .Denied
+    }
+}
+
+pub fn Database.close(database: Database) needs { Sqlite } { let _ = Sqlite.close(database.raw) }
+
+pub fn Database.allow_only_reading(database: Database) needs { Sqlite } fails { Failed } {
+    if Sqlite.authorize(database.raw, .Some(Sqlite.only_reading()), .None) != 0 { fail database.problem() }
+}
+
+/// SQLite's words up to `most` bytes.
+priv fn words(from: std.ffi.Ptr<u8>) -> str needs { service.Mac } {
+    let text: [u8; 512] = [0; 512]
+    let _ = service.Mac.copy_text(mut text, from, 512)
+    service.text_before_zero(text)
+}
+
+/// SQLite's message can name what is in the file, and its name for the kind of error cannot.
+priv fn Database.problem(database: Database) -> Failed needs { Sqlite, service.Mac } {
+    let message = words(Sqlite.message(database.raw))
+    if message.starts_with("no such ") { return .SchemaChanged { detail: message } }
+    let code = Sqlite.code(database.raw)
+    .Broken { detail: "Error code $code: ${words(Sqlite.name(code))}" }
+}
+
+/// A statement that runs. The caller must end it with [[Rows.end]].
+@derive(Copy) pub struct Rows { priv database: Database, priv prepared: std.ffi.Ptr<u8> }
+
+/// Starts `statement` with `values` in the places `?1`, `?2` and so on.
+pub fn Database.run(database: Database, statement: str, values: Vec<Option<i64>>) -> Rows needs { Sqlite, service.Mac } fails { Failed } {
+    let prepared: Option<std.ffi.Ptr<u8>> = .None
+    if Sqlite.prepare(database.raw, statement, statement.len().to_i32(), mut prepared, .None) != 0 { fail database.problem() }
+    let .Some(prepared) = prepared else { fail .Broken { detail: "a statement is empty" } }
+    let rows = Rows { database, prepared }
+    // A place that is never set holds NULL.
+    for i in 0..values.len() {
+        if values[i] is .Some(value) { if Sqlite.set(prepared, i.to_i32() + 1, value) != 0 { rows.end(); fail database.problem() } }
+    }
+    rows
+}
+
+pub fn Rows.end(rows: Rows) needs { Sqlite } { let _ = Sqlite.finish(rows.prepared) }
+
+/// Goes to the next row, and says whether there is one. `SQLITE_ROW` and `SQLITE_DONE`.
+pub fn Rows.next(rows: Rows) -> bool needs { Sqlite, service.Mac } fails { Failed } {
+    let code = Sqlite.step(rows.prepared)
+    if code != 100 && code != 101 { fail rows.database.problem() }
+    code == 100
+}
+
+priv fn of_another_kind() -> Failed { .Broken { detail: "a value of another kind than expected" } }
+
+/// A whole number, or nothing for NULL.
+pub fn Rows.integer_or_null(rows: Rows, column: i32) -> Option<i64> needs { Sqlite } fails { Failed } {
+    match Sqlite.kind(rows.prepared, column) {
+        1 => .Some(Sqlite.integer(rows.prepared, column))
+        5 => .None
+        _ => fail of_another_kind()
+    }
+}
+
+pub fn Rows.integer(rows: Rows, column: i32) -> i64 needs { Sqlite } fails { Failed } {
+    let .Some(number) = rows.integer_or_null(column)? else { fail of_another_kind() }
+    number
+}
+
+/// Bytes, or nothing for NULL.
+pub fn Rows.bytes(rows: Rows, column: i32) -> Option<Vec<u8>> needs { Sqlite } fails { Failed } {
+    match Sqlite.kind(rows.prepared, column) {
+        4 => ()
+        5 => return .None
+        _ => fail of_another_kind()
+    }
+    // SQLite gives no address for a value without bytes.
+    let .Some(from) = Sqlite.bytes(rows.prepared, column) else { return .Some([]) }
+    let len = Sqlite.len(rows.prepared, column).to_u64()
+    let found = Vec.filled<u8>(len, 0)
+    let _ = Sqlite.copy(mut found, from, len)
+    .Some(found)
+}
+
+/// Bytes as a text, or nothing for NULL and for bytes that are not UTF-8.
+pub fn Rows.text(rows: Rows, column: i32) -> Option<str> needs { Sqlite } fails { Failed } {
+    let .Some(bytes) = rows.bytes(column)? else { return .None }
+    utf8(bytes)
+}
+
+pub fn utf8(bytes: [u8]) -> Option<str> { try { .Some(std.text.from_utf8_slice(bytes)?) } catch { std.Malformed { .. } => .None } }

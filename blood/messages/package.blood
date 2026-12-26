@@ -5,11 +5,12 @@ Package {
     deps: [Dep { name: "service", allow_ffi: true }]
     ffi: Ffi {
         symbols: [
-            "_NSGetExecutablePath", "_exit", "amfi_launch_constraint_set_spawnattr", "chdir",
-            "close", "csops", "dup2", "fcntl", "fork", "kill", "open", "pipe", "posix_spawn",
-            "posix_spawn_file_actions_adddup2", "posix_spawn_file_actions_init",
-            "posix_spawnattr_init", "posix_spawnattr_setflags", "read", "waitpid", "write",
+            "_NSGetEnviron", "access", "memcpy",
+            "sqlite3_bind_int64", "sqlite3_busy_timeout", "sqlite3_close", "sqlite3_column_blob",
+            "sqlite3_column_bytes", "sqlite3_column_int64", "sqlite3_column_type", "sqlite3_errmsg",
+            "sqlite3_errstr", "sqlite3_extended_errcode", "sqlite3_finalize", "sqlite3_open_v2",
+            "sqlite3_prepare_v2", "sqlite3_set_authorizer", "sqlite3_step",
         ]
-        macos: Link { c_sources: ["info.c"] }
+        macos: Link { c_sources: ["info.c"], libs: ["sqlite3"] }
     }
 }

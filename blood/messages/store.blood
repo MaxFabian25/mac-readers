@@ -1,0 +1,140 @@
+/// Reads the Messages database. [[opened]] is the only place that opens it: read-only by the
+/// open flag and by the address, with `query_only` on and an authorizer in SQLite that allows
+/// only reading. Each request opens and closes its own connection, so no long read holds up
+/// Messages.
+namespace messages
+
+/// Where a page ends: the sort key of its last row, its time in nanoseconds since 2001 and
+/// its row id.
+@derive(Eq, Show, Copy)
+pub struct Cursor { pub at: i64, pub id: i64 }
+
+/// Which rows to read: at or after `since` and after `after`, at most `take`. Times are
+/// nanoseconds since 2001.
+@derive(Eq, Show, Copy)
+pub struct Page { pub since: Option<i64>, pub after: Option<Cursor>, pub take: u64 }
+
+/// A `chat` row with the counts that the statement joined to it.
+pub struct RawConversation {
+    pub id: i64, pub group_name: Option<str>, pub list: Option<i64>, pub blocked: Option<i64>, pub people: i64
+    pub at: i64, pub service: Option<str>, pub unread: i64, pub participants: Vec<str>
+}
+
+/// An attachment's file name and type, never its contents or place on disk. The type is the
+/// MIME type, or Apple's name for it when that is missing.
+@derive(std.Json)
+pub struct Attachment { pub name: Option<str>, @std.Json(name: "type") pub kind: Option<str> }
+
+/// A `message` row that is a text.
+pub struct RawText {
+    pub id: i64, pub at: i64, pub from_me: bool, pub sender: Option<str>, pub service: Option<str>, pub is_read: bool
+    pub text: Option<Vec<u8>>, pub body: Option<Vec<u8>>, pub attachments: Vec<Attachment>
+}
+
+/// One conversation's participants and a page of its texts. It is `filtered` when Messages
+/// keeps it out of its main list, or its sender is blocked.
+pub struct Thread { pub filtered: bool, pub participants: Vec<str>, pub texts: Vec<RawText> }
+
+/// Runs a statement to its end, and gives nothing of what it finds.
+priv fn Database.do(database: Database, statement: str) needs { Sqlite, service.Mac } fails { Failed } {
+    let rows = database.run(statement, [])?
+    defer rows.end()
+    while rows.next()? {}
+}
+
+/// The connection that every read uses, once it can only read and the schema is as expected.
+priv fn limited(database: Database) needs { Sqlite, service.Mac } fails { Failed } {
+    database.do(QUERY_ONLY_ON)?
+    database.do(TEMPORARY_IN_MEMORY)?
+    let setting = database.run(QUERY_ONLY, [])?
+    defer setting.end()
+    if !setting.next()? || setting.integer(0)? != 1 { fail .Broken { detail: "query_only stayed off" } }
+    let encoding = database.run(ENCODING, [])?
+    defer encoding.end()
+    if !encoding.next()? || !encoding.is_word(0, "UTF-8") { fail .Broken { detail: "its texts are not in UTF-8" } }
+    database.allow_only_reading()?
+    for statement in [PROBE, CONVERSATIONS, PARTICIPANTS, CONVERSATION, TEXTS, ATTACHMENTS] { database.run(statement, [])?.end() }
+}
+
+/// The caller must end it with [[Database.close]].
+pub fn opened(path: str) -> Database needs { Sqlite, service.Mac } fails { Failed } {
+    let database = Database.open(path)?
+    errdefer database.close()
+    limited(database)?
+    database
+}
+
+/// Whether the texts can be read, without giving any of them.
+pub fn check(path: str) needs { Sqlite, service.Mac } fails { Failed } {
+    let database = opened(path)?
+    defer database.close()
+    database.do(PROBE)?
+}
+
+priv fn participants(database: Database, conversation: i64) -> Vec<str> needs { Sqlite, service.Mac } fails { Failed } {
+    let rows = database.run(PARTICIPANTS, [.Some(conversation)])?
+    defer rows.end()
+    let found: Vec<str> = []
+    while rows.next()? { if rows.text(0)? is .Some(address) { found.push(address) } }
+    found
+}
+
+priv fn attachments(database: Database, text: i64) -> Vec<Attachment> needs { Sqlite, service.Mac } fails { Failed } {
+    let rows = database.run(ATTACHMENTS, [.Some(text)])?
+    defer rows.end()
+    let found: Vec<Attachment> = []
+    while rows.next()? {
+        let name = rows.text(0)?
+        let mime = rows.text(1)?
+        let apple = rows.text(2)?
+        let is_named = match mime { .Some(mime) => !mime.is_empty(), .None => false }
+        found.push(Attachment { name, kind: if is_named { mime } else { apple } })
+    }
+    found
+}
+
+/// Conversations, newest text first. `filtered` adds the ones that Messages keeps out of its
+/// main list, and blocked ones.
+pub fn conversations(path: str, page: Page, filtered: bool) -> Vec<RawConversation> needs { Sqlite, service.Mac } fails { Failed } {
+    let database = opened(path)?
+    defer database.close()
+    let (at, id) = place(page)
+    let rows = database.run(CONVERSATIONS, [page.since, at, id, .Some(page.take.to_i64()), .Some(if filtered { 1 } else { 0 })])?
+    defer rows.end()
+    let found: Vec<RawConversation> = []
+    while rows.next()? {
+        let id = rows.integer(0)?
+        found.push(RawConversation {
+            id, group_name: rows.text(1)?, list: rows.integer_or_null(2)?, blocked: rows.integer_or_null(3)?, people: rows.integer(4)?
+            at: rows.integer(5)?, service: rows.text(6)?, unread: rows.integer(7)?, participants: participants(database, id)?
+        })
+    }
+    found
+}
+
+priv fn place(page: Page) -> (Option<i64>, Option<i64>) {
+    match page.after { .Some(after) => (.Some(after.at), .Some(after.id)), .None => (.None, .None) }
+}
+
+/// One conversation's participants and texts, newest first, or nothing when no conversation
+/// has this id.
+pub fn thread(path: str, conversation: i64, page: Page) -> Option<Thread> needs { Sqlite, service.Mac } fails { Failed } {
+    let database = opened(path)?
+    defer database.close()
+    let chat = database.run(CONVERSATION, [.Some(conversation)])?
+    defer chat.end()
+    if !chat.next()? { return .None }
+    let filtered = chat.integer(0)? != 0
+    let (at, id) = place(page)
+    let rows = database.run(TEXTS, [.Some(conversation), page.since, at, id, .Some(page.take.to_i64())])?
+    defer rows.end()
+    let texts: Vec<RawText> = []
+    while rows.next()? {
+        let id = rows.integer(0)?
+        texts.push(RawText {
+            id, at: rows.integer(1)?, from_me: (rows.integer_or_null(2)? ?? 0) != 0, sender: rows.text(3)?, service: rows.text(4)?
+            is_read: (rows.integer_or_null(5)? ?? 0) != 0, text: rows.bytes(6)?, body: rows.bytes(7)?, attachments: attachments(database, id)?
+        })
+    }
+    .Some(Thread { filtered, participants: participants(database, conversation)?, texts })
+}
