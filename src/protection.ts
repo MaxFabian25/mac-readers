@@ -263,8 +263,7 @@ const readsOneFile = Effect.fnUntraced(function* (program: string) {
   }
   const { texts } = yield* ask(
     "messages",
-    "/v1/texts",
-    { conversation: 1 },
+    "/v1/texts?conversation=1",
     Texts,
   ).pipe(Effect.provideService(Home, home));
   if (texts[0]?.text !== TEXT) {

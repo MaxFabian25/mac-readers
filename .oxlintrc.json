@@ -5,5 +5,11 @@
     "./node_modules/effect-config/oxlint/strict-boundaries.json"
   ],
   "rules": { "effecttsgo/unstable-api-usage": "off" },
+  "overrides": [
+    {
+      "files": ["tests/agent.ts"],
+      "rules": { "effecttsgo/experimental-api-usage": "off" }
+    }
+  ],
   "ignorePatterns": ["target/**"]
 }

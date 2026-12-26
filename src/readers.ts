@@ -38,7 +38,10 @@ export const pathsIn = (home: string) => {
     run: `${folder}/run`,
     logs: `${folder}/logs`,
     agents: `${home}/Library/LaunchAgents`,
+    /** The program in blood/server. Agents have this path in their settings. */
     command: `${folder}/bin/mac-readers`,
+    /** src/main.ts, which it starts for everything but `mcp`. */
+    setup: `${folder}/bin/mac-readers-setup`,
     binary: (reader: Reader) => `${folder}/bin/mac-readers-${reader}`,
     /** A second program that the Messages reader had until December 2026. */
     oldEngine: `${folder}/bin/mac-readers-messages-engine`,

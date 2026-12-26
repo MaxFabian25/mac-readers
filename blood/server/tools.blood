@@ -1,0 +1,187 @@
+/// What each tool does: it checks what the agent gave, asks the readers and returns JSON.
+namespace server
+
+/// The most handles that the Contacts reader takes at once.
+priv const MOST_HANDLES: u64 = 50
+priv const MOST_CONVERSATIONS: i64 = 50
+priv const MOST_TEXTS: i64 = 200
+/// The largest whole number that every JSON reader keeps.
+priv const LARGEST: i64 = 9_007_199_254_740_991
+
+@derive(std.Json)
+priv struct Between { from: str, to: str }
+
+@derive(std.Json)
+priv struct Due { from: Option<str>, to: Option<str> }
+
+@derive(std.Json)
+priv struct People { handles: Vec<str> }
+
+/// JSON has one kind of number, and some agents write 2 as 2.0. So numbers come as `f64`.
+@derive(std.Json)
+priv struct Page { @std.Json(rename_all: "camelCase") since: Option<str>, include_filtered: Option<bool>, limit: Option<f64>, cursor: Option<str> }
+
+@derive(std.Json)
+priv struct One { conversation: f64, @std.Json(flatten: true) page: Page }
+
+/// The arguments in the parameters of a `tools/call`. Null counts as not given.
+priv fn arguments<T: std.Json>(params: std.json.DocNode) -> T fails { Unread } {
+    let given: str = match params.get("arguments") { .Some(node) => std.text.from_utf8_lossy(node.raw_bytes()), .None => "{}" }
+    try { std.json.decode<T>(given)? } catch {
+        std.json.Bad { field, .. } => {
+            let what = match field { .Some(name) => "The argument `$name` is", .None => "The arguments are" }
+            fail Unread { why: "$what missing or not what the tool's input schema asks for." }
+        }
+    }
+}
+
+/// `number` for a query, if it is a whole one from `least` to `most`.
+priv fn whole(name: str, number: f64, least: i64, most: i64) -> str fails { Unread } {
+    if std.f64.floor(number) != number || number < least.to_f64() || number > most.to_f64() { fail Unread { why: "The argument `$name` must be a whole number from $least to $most." } }
+    "$name=${number.to_i64()}"
+}
+
+/// The part of a query that both tools for Messages take.
+priv fn Page.query(page: Page, most: i64) -> Vec<str> needs { System } fails { Unread } {
+    let query: Vec<str> = ["filtered=${page.include_filtered ?? false}"]
+    if page.since is .Some(since) { query.push(pair("since", moment(since, .Start)?)) }
+    if page.limit is .Some(limit) { query.push(whole("limit", limit, 1, most)?) }
+    if page.cursor is .Some(cursor) { query.push(pair("cursor", cursor)) }
+    query
+}
+
+/// Whether the Contacts reader takes `handle`: `+` and 3 to 15 digits, or an email address. One
+/// other handle would make it refuse the whole request.
+pub fn can_look_up(handle: str) -> bool {
+    if handle.starts_with("+") {
+        for i in 1..handle.len() { if !std.text.is_ascii_digit(handle.byte(i)) { return false } }
+        return handle.len() >= 4 && handle.len() <= 16
+    }
+    let (local, domain) = service.halves(handle, "@")
+    made_of(local, "._%+-") && made_of(domain, ".-") && domain.contains(".") && !domain.starts_with(".") && !domain.ends_with(".") && handle.len() <= 254
+}
+
+priv fn made_of(text: str, others: str) -> bool {
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        if !std.text.is_ascii_alnum(byte) && !others.contains(std.text.from_scalar(byte.to_u32())) { return false }
+    }
+    !text.is_empty()
+}
+
+priv fn Readers.names(readers: Readers, handles: [str]) -> Vec<Name> needs { System } fails { Unread } {
+    let query: Vec<str> = []
+    for handle in handles { query.push(pair("handle", handle)) }
+    let Names { names } = readers.ask<Names>(.Contacts, "/v1/names", query)?
+    names
+}
+
+/// The names from Contacts for addresses from Messages, and what the agent is told about them.
+priv struct Book { names: std.Map<str, OrNull<str>>, note: str }
+
+/// Texts are worth reading without names, so a failure here becomes a note in the result.
+priv fn Readers.book(readers: Readers, handles: Vec<str>) -> Book needs { System } {
+    let names: std.Map<str, OrNull<str>> = std.Map.new()
+    if !readers.offered.contains(.Contacts) { return Book { names, note: "not added: the Contacts reader is not in use" } }
+    let wanted: std.Set<str> = std.Set.new()
+    for handle in handles { if can_look_up(handle) { let _ = wanted.insert(handle.clone()) } }
+    let wanted = wanted.items_view()
+    let at: u64 = 0
+    while at < wanted.len() {
+        let end = std.num.min(at + MOST_HANDLES, wanted.len())
+        let found = try { readers.names(wanted[at..end])? } catch { Unread { why } => return Book { names: std.Map.new(), note: "not added: $why" } }
+        for one in move found { let Name { handle, name } = move one; names.insert(handle, name) }
+        at = end
+    }
+    Book { names, note: "added" }
+}
+
+priv fn Book.name(book: Book, handle: str) -> OrNull<str> { book.names.lookup(handle) ?? OrNull { value: .None } }
+
+/// The reader that has the tool `name`.
+priv fn reader_of(name: str) -> Option<Reader> {
+    match name {
+        "list_calendars" => .Some(.Calendar)
+        "read_events" => .Some(.Calendar)
+        "list_reminders" => .Some(.Reminders)
+        "find_contact_names" => .Some(.Contacts)
+        "list_conversations" => .Some(.Messages)
+        "read_conversation" => .Some(.Messages)
+        _ => .None
+    }
+}
+
+/// Whether the readers in use have the tool `name`.
+pub fn Readers.have(readers: Readers, name: str) -> bool {
+    match reader_of(name) { .Some(reader) => readers.offered.contains(reader), .None => false }
+}
+
+/// What the tool `name` returns for the parameters of a `tools/call`.
+pub fn Readers.call(readers: Readers, name: str, params: std.json.DocNode) -> str needs { System } fails { Unread } {
+    match name {
+        "list_calendars" => std.json.encode(readers.ask<Calendars>(.Calendar, "/v1/calendars", [])?)
+        "read_events" => readers.read_events(params)?
+        "list_reminders" => readers.list_reminders(params)?
+        "find_contact_names" => readers.find_contact_names(params)?
+        "list_conversations" => readers.list_conversations(params)?
+        "read_conversation" => readers.read_conversation(params)?
+        _ => fail Unread { why: "There is no tool $name." }
+    }
+}
+
+priv fn Readers.read_events(readers: Readers, params: std.json.DocNode) -> str needs { System } fails { Unread } {
+    let Between { from, to } = arguments<Between>(params)?
+    let found = readers.ask<Events>(.Calendar, "/v1/events", [pair("from", moment(from, .Start)?), pair("to", moment(to, .End)?)])?
+    found.from = local(found.from)
+    found.to = local(found.to)
+    for event in mut found.events { event.start = local(event.start); event.end = local(event.end) }
+    std.json.encode(found)
+}
+
+priv fn Readers.list_reminders(readers: Readers, params: std.json.DocNode) -> str needs { System } fails { Unread } {
+    let due = arguments<Due>(params)?
+    let query: Vec<str> = []
+    if due.from is .Some(from) { query.push(pair("from", moment(from, .Start)?)) }
+    if due.to is .Some(to) { query.push(pair("to", moment(to, .End)?)) }
+    let found = readers.ask<Reminders>(.Reminders, "/v1/reminders", query)?
+    for reminder in mut found.reminders { if reminder.due.value is .Some(due) { reminder.due = OrNull { value: .Some(local(due)) } } }
+    std.json.encode(found)
+}
+
+priv fn Readers.find_contact_names(readers: Readers, params: std.json.DocNode) -> str needs { System } fails { Unread } {
+    let People { handles } = arguments<People>(params)?
+    if handles.is_empty() || handles.len() > MOST_HANDLES { fail Unread { why: "The argument `handles` must list 1 to $MOST_HANDLES phone numbers and email addresses." } }
+    std.json.encode(Names { names: readers.names(handles)? })
+}
+
+priv fn Readers.list_conversations(readers: Readers, params: std.json.DocNode) -> str needs { System } fails { Unread } {
+    let found = readers.ask<Conversations>(.Messages, "/v1/conversations", arguments<Page>(params)?.query(MOST_CONVERSATIONS)?)?
+    let people: Vec<str> = []
+    for one in found.conversations { for handle in one.participants { people.push(handle.clone()) } }
+    let book = readers.book(people)
+    let conversations: Vec<Conversation<Name>> = []
+    for one in move found.conversations {
+        let Conversation { id, is_group, list, blocked, group_name, participants, service, last_text_at, unread_count } = move one
+        let named: Vec<Name> = []
+        for handle in move participants { let name = book.name(handle); named.push(Name { handle, name }) }
+        conversations.push(Conversation { id, is_group, list, blocked, group_name, participants: named, service, last_text_at: local(last_text_at), unread_count })
+    }
+    std.json.encode(NamedConversations { conversations, contact_names: book.note.clone(), next: found.next })
+}
+
+priv fn Readers.read_conversation(readers: Readers, params: std.json.DocNode) -> str needs { System } fails { Unread } {
+    let One { conversation, page } = arguments<One>(params)?
+    let query = page.query(MOST_TEXTS)?
+    query.push(whole("conversation", conversation, 0, LARGEST)?)
+    let found = readers.ask<Texts>(.Messages, "/v1/texts", query)?
+    let people: Vec<str> = []
+    for one in found.texts { if one.sender.value is .Some(sender) { people.push(sender.clone()) } }
+    let book = readers.book(people)
+    let texts: Vec<NamedText> = []
+    for one in move found.texts {
+        let sender_name = match one.sender.value { .Some(sender) => book.name(sender), .None => OrNull<str> { value: .None } }
+        one.sent_at = local(one.sent_at)
+        texts.push(NamedText { text: one, sender_name })
+    }
+    std.json.encode(NamedTexts { conversation: found.conversation, texts, contact_names: book.note.clone(), next: found.next })
+}

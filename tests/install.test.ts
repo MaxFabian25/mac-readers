@@ -30,7 +30,7 @@ let built = "";
 beforeEach(() => {
   built = `${temporary.home}/built`;
   fs.mkdirSync(built);
-  for (const name of ["", ...READERS.map((reader) => `-${reader}`)]) {
+  for (const name of ["", "-setup", ...READERS.map((reader) => `-${reader}`)]) {
     fs.writeFileSync(`${built}/mac-readers${name}`, `made up${name}`);
   }
 });
@@ -43,9 +43,10 @@ const everything = () =>
     .sort();
 
 describe("build", () => {
-  // A change in the Messages reader changes the machine code of another one that
-  // is built beside it, and each user's permission for that one would be gone.
-  test("takes the pinned compiler, leaves the Messages reader out of the others, and signs with the certificate the user names", async () => {
+  // A change in one of the programs that are left out changes the machine code of
+  // a reader that is built beside it, and each user's permission for that one
+  // would be gone.
+  test("takes the pinned compiler, leaves out what a program doesn't need, and signs with the certificate the user names", async () => {
     const ran: Array<string> = [];
     const left: Array<string> = [];
     await Effect.runPromise(
@@ -88,11 +89,17 @@ describe("build", () => {
     // These settings and no others, because Blood and Apple's compiler obey them.
     const fixed = `PATH=/usr/bin:/bin HOME=${blood}/home MACOSX_DEPLOYMENT_TARGET=15.0`;
     const program = `${blood}/${VERSION}/blood`;
-    const readerCommands = (reader: Reader, entitlements = "") => [
+    const commandsFor = (name: string, to: string, signed: string) => [
       `${fixed} GIT_CONFIG_NOSYSTEM=1 ${program} pkg fetch`,
-      `${fixed} ${program} --db ${blood}/store build ${reader}.main -o ${BUILT}/mac-readers-${reader}`,
-      `/usr/bin/codesign --force --sign Made-Up --identifier ${labelOf(reader)} --options runtime ${entitlements}${BUILT}/mac-readers-${reader}`,
+      `${fixed} ${program} --db ${blood}/store build ${name}.main -o ${BUILT}/${to}`,
+      `/usr/bin/codesign --force --sign Made-Up --identifier ${signed}${BUILT}/${to}`,
     ];
+    const readerCommands = (reader: Reader, entitlements = "") =>
+      commandsFor(
+        reader,
+        `mac-readers-${reader}`,
+        `${labelOf(reader)} --options runtime ${entitlements}`,
+      );
     expect(ran).toEqual([
       ...readerCommands(
         "calendar",
@@ -104,14 +111,38 @@ describe("build", () => {
         `--entitlements ${root}/blood/contacts/Entitlements.plist `,
       ),
       ...readerCommands("messages"),
-      `${process.execPath} build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile ${BUILT}/mac-readers ${root}/src/main.ts`,
+      ...commandsFor(
+        "server",
+        "mac-readers",
+        "dev.maximilianfabian.mac-readers --options runtime ",
+      ),
+      `${process.execPath} build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile ${BUILT}/mac-readers-setup ${root}/src/main.ts`,
     ]);
-    const others = [
-      'workspace.blood: Workspace { members: ["apple", "service", "calendar", "reminders", "contacts"] }\n',
-      "without messages",
-      "without rehearsal",
-    ];
-    expect(left).toEqual([...others, ...others, ...others]);
+    /** What the build takes out of the workspace, one after the other. */
+    const without = (...names: ReadonlyArray<string>) => {
+      const members = [
+        "apple",
+        "service",
+        "calendar",
+        "reminders",
+        "contacts",
+        "messages",
+        "server",
+        "rehearsal",
+      ].filter((member) => !names.includes(member));
+      return [
+        `workspace.blood: Workspace { members: [${members.map((member) => `"${member}"`).join(", ")}] }\n`,
+        ...names.map((name) => `without ${name}`),
+      ];
+    };
+    const others = without("messages", "rehearsal", "server");
+    expect(left).toEqual([
+      ...others,
+      ...others,
+      ...others,
+      ...without("rehearsal", "server"),
+      ...without("messages", "rehearsal"),
+    ]);
   });
 });
 
@@ -207,6 +238,7 @@ describe("install", () => {
       ".mac-readers/bin/mac-readers",
       ".mac-readers/bin/mac-readers-calendar",
       ".mac-readers/bin/mac-readers-messages",
+      ".mac-readers/bin/mac-readers-setup",
       ".mac-readers/logs",
       ".mac-readers/run",
       "Library",
@@ -218,6 +250,7 @@ describe("install", () => {
       expect(mode(folder), folder).toBe("700");
     }
     expect(mode(paths().command)).toBe("755");
+    expect(mode(paths().setup)).toBe("755");
     expect(launched).toEqual([
       `load ${labelOf("calendar")}.plist`,
       `load ${labelOf("messages")}.plist`,

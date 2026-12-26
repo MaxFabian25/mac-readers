@@ -1,4 +1,4 @@
-// What the compiled command does when it crashes. macOS writes a report of its
+// What the program made with Bun does when it crashes. macOS writes a report of its
 // own about each crash to ~/Library/Logs/DiagnosticReports, so only this file
 // crashes anything, twice.
 import { expect, test } from "bun:test";
@@ -6,7 +6,6 @@ import * as fs from "node:fs";
 import { compile } from "../src/install.ts";
 import {
   fakeReader,
-  messages,
   run,
   test as temporary,
   useTemporaryHome,
@@ -33,11 +32,12 @@ const standIn = () => {
   return { folder, ranWithin };
 };
 
-/** Compiles and starts a program, crashes it once it has printed something,
- * and says whether it then started curl within `seconds`. The stand-in for curl
- * is the only program it can find. */
+/** Compiles and starts a program, crashes it once it `runs`, and says whether it
+ * then started curl within `seconds`. The stand-in for curl is the only program
+ * it can find. */
 const reportsCrash = async (
   seconds: number,
+  runs: () => boolean,
   source?: string,
   ...args: ReadonlyArray<string>
 ) => {
@@ -46,22 +46,31 @@ const reportsCrash = async (
   const { folder, ranWithin } = standIn();
   const ran = Bun.spawn([program, ...args], {
     env: { HOME: temporary.home, PATH: folder },
-    stdin: "pipe",
+    stdout: "ignore",
     stderr: "ignore",
   });
-  await ran.stdin.write(messages());
-  await ran.stdin.flush();
-  await ran.stdout.getReader().read();
+  while (!runs()) {
+    expect(ran.exitCode).toBe(null);
+    await Bun.sleep(10);
+  }
   ran.kill("SIGSEGV");
   await ran.exited;
   return ranWithin(seconds);
 };
 
-test("the command reports no crash to anyone", async () => {
-  fakeReader("calendar", {});
+test("the program reports no crash to anyone", async () => {
   // Without the setting, Bun does report one, so the stand-in is in its way.
   const other = `${temporary.home}/other.ts`;
-  fs.writeFileSync(other, 'console.log("up"); setInterval(() => {}, 1000);');
-  expect(await reportsCrash(20, other)).toBe(true);
-  expect(await reportsCrash(3, undefined, "mcp")).toBe(false);
+  const up = `${temporary.home}/up`;
+  fs.writeFileSync(
+    other,
+    `require("node:fs").writeFileSync(${JSON.stringify(up)}, ""); setInterval(() => {}, 1000);`,
+  );
+  expect(await reportsCrash(20, () => fs.existsSync(up), other)).toBe(true);
+  const { promise, resolve } = Promise.withResolvers<Response>();
+  const asked = fakeReader("calendar", { "/v1/health": () => promise });
+  expect(
+    await reportsCrash(3, () => asked.length > 0, undefined, "doctor"),
+  ).toBe(false);
+  resolve(new Response());
 }, 60_000);

@@ -1,0 +1,138 @@
+/// The Model Context Protocol over standard input and output: JSON-RPC, one message on each line.
+/// Blood's own package for it came after the compiler that `src/blood.ts` pins.
+///
+/// The server keeps nothing between two messages. Since 2026-07-28 each request names its version
+/// and there is no `initialize`, and earlier versions agree on one there.
+namespace server
+
+/// `package.json` names the same one.
+priv const VERSION: str = "0.1.0"
+
+priv const NEWEST: str = "2026-07-28"
+/// The versions with an `initialize`, the newest first.
+priv const WITH_INITIALIZE: [str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+
+priv const NAMED_VERSION: str = "io.modelcontextprotocol/protocolVersion"
+
+/// How many messages the server answers at once. An agent may ask for several things together, and
+/// one slow reader must not hold up the others.
+priv const WORKERS: u64 = 8
+
+/// What came in and is not answered yet.
+priv struct Input { heard: std.bytes.Bytes, ended: bool }
+
+/// Answers what comes in on standard input until it ends.
+pub fn Readers.serve(readers: Readers) needs { System, std.tasks.Tasks } {
+    let input = std.sync.Mutex.new(Input { heard: std.bytes.Bytes.new(), ended: false })
+    let output = std.sync.Mutex.new(true)
+    std.tasks.parallel_for(WORKERS) { _ => readers.work(input, output) }
+    let _ = std.sync.Mutex.into_inner(move input)
+    let _ = std.sync.Mutex.into_inner(move output)
+}
+
+priv fn Readers.work(readers: Readers, input: std.sync.Mutex<Input>, output: std.sync.Mutex<bool>) needs { System } {
+    while (input.with({ mut input => next_line(mut input) })) is .Some(line) {
+        if readers.answer_line(line.view_of()) is .Some(reply) {
+            output.with() { mut open => if open { open = say(1, "$reply\n") } }
+        }
+    }
+}
+
+priv fn next_line(mut input: Input) -> Option<std.bytes.Bytes> needs { System } {
+    let from: u64 = 0
+    while true {
+        let len = input.heard.len()
+        let at = std.bytes.find_byte(input.heard.view_of(), from, len, 10)
+        if at < len || (input.ended && len > 0) {
+            let line = std.bytes.Bytes.new()
+            line.push_bytes(input.heard.view_of()[0..at])
+            let rest = std.bytes.Bytes.new()
+            if at < len { rest.push_bytes(input.heard.view_of()[at + 1..len]) }
+            input.heard = rest
+            return .Some(line)
+        }
+        if input.ended { return .None }
+        from = len
+        input.ended = !(read_part(0, mut input.heard) ?? false)
+    }
+    .None
+}
+
+/// The reply to one line, or nothing when it asks for none.
+priv fn Readers.answer_line(readers: Readers, line: [u8]) -> Option<str> needs { System } {
+    if std.bytes.trim_ascii(line).is_empty() { return .None }
+    let doc = try { std.json.Doc.parse_bytes(line)? } catch { std.json.Bad { .. } => return .Some(failure("null", -32700, "Parse error")) }
+    let root = doc.root()
+    if !root.is_array() { return readers.answer(root) }
+    // Version 2025-03-26 lets an agent send several messages in a list.
+    if root.len() == 0 { return .Some(failure("null", -32600, "Invalid Request")) }
+    let replies: Vec<str> = []
+    for i in 0..root.len() { if root.at(i) is .Some(one) { if readers.answer(one) is .Some(reply) { replies.push(reply) } } }
+    if replies.is_empty() { .None } else { .Some("[${std.text.join(replies, ",")}]") }
+}
+
+/// The reply to one message, or nothing for a notification.
+priv fn Readers.answer(readers: Readers, message: std.json.DocNode) -> Option<str> needs { System } {
+    let method: Option<str> = match message.get("method") { .Some(node) => node.as_str(), .None => .None }
+    let .Some(method) = method else {
+        // The server asks an agent nothing, so an answer from one is not for it.
+        if message.get("result") is .Some(_) || message.get("error") is .Some(_) { return .None }
+        return .Some(failure("null", -32600, "Invalid Request"))
+    }
+    let .Some(id) = message.get("id") else { return .None }
+    if !id.is_str() && !id.is_number() { return .Some(failure("null", -32600, "Invalid Request")) }
+    // As it came, so that a long number keeps each digit.
+    let id = std.text.from_utf8_lossy(id.raw_bytes())
+    let params = message.get("params") ?? message
+    let asked: Option<str> = match params.get("_meta") { .Some(meta) => match meta.get(NAMED_VERSION) { .Some(node) => node.as_str(), .None => .None }, .None => .None }
+    if asked is .Some(version) { if version != NEWEST { return .Some(unsupported(id, version)) } }
+    .Some(readers.reply(id, method, params, asked is .Some(_)))
+}
+
+/// `named` says that the request names its version, so that it is one of [[NEWEST]].
+priv fn Readers.reply(readers: Readers, id: str, method: str, params: std.json.DocNode, named: bool) -> str needs { System } {
+    let server = "{\"name\":\"mac-readers\",\"version\":\"$VERSION\"}"
+    let done = if named { ",\"resultType\":\"complete\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":$server}" } else { "" }
+    let list = if named { "$done,\"ttlMs\":0,\"cacheScope\":\"private\"" } else { "" }
+    let about = "\"capabilities\":{\"tools\":{}},\"instructions\":${std.json.encode(INSTRUCTIONS)}"
+    match method {
+        "initialize" if !named => result(id, "\"protocolVersion\":\"${agreed(params)}\",\"serverInfo\":$server,$about")
+        "ping" if !named => result(id, "")
+        "server/discover" if named => result(id, "\"supportedVersions\":${std.json.encode(versions())},$about$list")
+        "tools/list" => {
+            let tools: Vec<str> = []
+            for reader in Reader.all() { if readers.offered.contains(reader) { for tool in reader.tools() { tools.push(tool.clone()) } } }
+            result(id, "\"tools\":[${std.text.join(tools, ",")}]$list")
+        }
+        "tools/call" => {
+            let name: Option<str> = match params.get("name") { .Some(node) => node.as_str(), .None => .None }
+            let .Some(name) = name else { return failure(id, -32602, "`name` must be the name of a tool") }
+            if !readers.have(name) { return failure(id, -32602, "Unknown tool: $name") }
+            try {
+                let found = readers.call(name, params)?
+                result(id, "\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(found)}}],\"structuredContent\":$found,\"isError\":false$done")
+            } catch { Unread { why } => result(id, "\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(why)}}],\"isError\":true$done") }
+        }
+        _ => failure(id, -32601, "Method not found: $method")
+    }
+}
+
+/// The version for an agent that asks for one in `initialize`. It may leave when it gets another.
+priv fn agreed(params: std.json.DocNode) -> str {
+    for version in WITH_INITIALIZE { if params.get("protocolVersion") is .Some(node) { if node.as_str() == .Some(version.clone()) { return version.clone() } } }
+    WITH_INITIALIZE[0].clone()
+}
+
+priv fn versions() -> Vec<str> {
+    let all: Vec<str> = [NEWEST]
+    for version in WITH_INITIALIZE { all.push(version.clone()) }
+    all
+}
+
+priv fn result(id: str, fields: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{$fields}}" }
+
+priv fn failure(id: str, code: i64, message: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${std.json.encode(message)}}}" }
+
+priv fn unsupported(id: str, version: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version\",\"data\":{\"supported\":${std.json.encode(versions())},\"requested\":${std.json.encode(version)}}}}"
+}

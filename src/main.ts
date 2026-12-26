@@ -1,7 +1,8 @@
+// The commands that install, check and remove the readers. blood/server is what
+// an agent starts.
 import "./no-crash-reports.ts";
 import { BunRuntime, BunServices } from "@effect/platform-bun";
-import { Console, Effect, FileSystem, Layer, Logger, Schema } from "effect";
-import { McpProtocol, McpServer } from "effect/ai";
+import { Console, Effect, Layer } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 import { version } from "../package.json";
@@ -9,14 +10,7 @@ import { doctor } from "./doctor.ts";
 import { build, install, uninstall } from "./install.ts";
 import { Launchd } from "./launchd.ts";
 import { Protection } from "./protection.ts";
-import { Home, pathsIn, READERS } from "./readers.ts";
-import type { Reader } from "./readers.ts";
-import { INSTRUCTIONS, toolsFor } from "./tools.ts";
-
-class NoReader extends Schema.TaggedError<
-  NoReader,
-  { readonly brand: unique symbol }
->()("NoReader", { message: Schema.String }) {}
+import { READERS } from "./readers.ts";
 
 const readers = (min: number, description: string) =>
   Argument.Literals("reader", READERS).pipe(
@@ -35,39 +29,9 @@ const plainly = <A, E extends { readonly message: string }, R>(
     ),
   );
 
-const serve = Effect.fnUntraced(function* (asked: ReadonlyArray<Reader>) {
-  const fs = yield* FileSystem.FileSystem;
-  const paths = pathsIn(yield* Home);
-  const installed = yield* Effect.filter(READERS, (reader) =>
-    fs.exists(paths.binary(reader)),
-  );
-  const chosen = asked.length === 0 ? installed : asked;
-  if (chosen.length === 0) {
-    return yield* new NoReader({ message: "No reader is installed." });
-  }
-  return yield* McpServer.layerStdio({
-    name: "mac-readers",
-    version,
-    instructions: INSTRUCTIONS,
-    protocols: [
-      McpProtocol.v2026_07_28,
-      McpProtocol.v2025_11_25,
-      McpProtocol.v2025_06_18,
-      McpProtocol.v2025_03_26,
-      McpProtocol.v2024_11_05,
-    ],
-    registrations: toolsFor(new Set(chosen)),
-  }).pipe(
-    // stdout belongs to the protocol, and an agent may keep stderr in a file,
-    // which must never hold what was read. So the server logs nothing.
-    Layer.provide(Logger.layer([])),
-    Layer.launch,
-  );
-});
-
 const command = Command.make("mac-readers").pipe(
   Command.withDescription(
-    "Let an AI agent read Calendar, Reminders, Contacts and Messages on this Mac, without letting it change anything.",
+    'Let an AI agent read Calendar, Reminders, Contacts and Messages on this Mac, without letting it change anything. The agent runs "mac-readers mcp" itself, with the names of the readers it may use, or without any for every installed one.',
   ),
   Command.withSubcommands([
     Command.make(
@@ -101,20 +65,6 @@ const command = Command.make("mac-readers").pipe(
     Command.make("doctor", {}, () => plainly(doctor())).pipe(
       Command.withDescription(
         "Say whether each reader works and, if not, what to do. Shows none of your data.",
-      ),
-    ),
-    Command.make(
-      "mcp",
-      {
-        readers: readers(
-          0,
-          "The readers this agent may use. Without any, every installed one.",
-        ),
-      },
-      ({ readers }) => plainly(serve(readers)),
-    ).pipe(
-      Command.withDescription(
-        "Serve the tools to an agent over standard input and output. Your agent runs this.",
       ),
     ),
     Command.make(

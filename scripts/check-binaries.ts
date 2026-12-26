@@ -1,7 +1,7 @@
-// Looks inside the built readers for what they can ask macOS to do. Each list
-// is complete, so one more library, call or permission fails here. Run
+// Looks inside the built readers and server for what they can ask macOS to do.
+// Each list is complete, so one more library, call or permission fails here. Run
 // `bun run check build` first. Anyone can do the same by hand with `otool -L`
-// and `strings` on an installed reader.
+// and `strings` on an installed program.
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Console, Effect, FileSystem, Schema } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -51,6 +51,15 @@ const SHARED = `
 /** Answering on the socket, and letting go of what Apple's frameworks gave. */
 const SERVING = `
   _Block_copy accept clock_gettime_nsec_np objc_release poll setsockopt
+`;
+
+/** Blood's own threads, with which the server answers several requests at once. */
+const WORKERS = `
+  clock_gettime clock_gettime_nsec_np getrlimit kevent64 mach_port_deallocate
+  mach_thread_self nanosleep pthread_attr_destroy pthread_attr_init
+  pthread_attr_set_qos_class_np pthread_attr_setguardsize
+  pthread_attr_setstacksize pthread_create pthread_detach pthread_join sysconf
+  sysctlbyname task_self_trap thread_info
 `;
 
 interface Expected {
@@ -163,6 +172,21 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     `),
     libraries: ["libSystem.B", "libsqlite3"],
   },
+  // The server, which an agent starts. It can open a socket to a reader and
+  // start the program beside it, and has no call that opens a file.
+  "mac-readers": {
+    identifier: "dev.maximilianfabian.mac-readers",
+    frameworks: [],
+    permission: [],
+    entitlements: [],
+    calls: ["backtrace:"],
+    imports: list(`${WORKERS}
+      _NSGetArgc _NSGetArgv _NSGetExecutablePath __error access close connect
+      execv fcntl getenv localtime_r memcpy read realpath setsockopt socket
+      strlcpy write
+    `),
+    libraries: ["libSystem.B"],
+  },
 };
 
 class BinaryCheckFailed extends Schema.TaggedError<
@@ -253,7 +277,7 @@ const program = Effect.gen(function* () {
     return yield* new BinaryCheckFailed({ message: wrong.join("\n") });
   }
   yield* Console.log(
-    "Each reader links only its own framework, names only its own permission and makes only the listed calls.",
+    "Each reader links only its own framework and names only its own permission, the server has neither, and each makes only the listed calls.",
   );
 });
 

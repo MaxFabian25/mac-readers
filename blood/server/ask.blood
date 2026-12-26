@@ -1,0 +1,155 @@
+/// Asks a reader over its Unix socket. Every way this can fail becomes a sentence, so that a reader
+/// that cannot read never looks like an empty list.
+namespace server
+
+/// What the server asks macOS for. Several workers call it at the same time, which the services of
+/// the readers don't allow.
+pub shareable extern service System {
+    fn read(fd: i32, @ptr mut to: [u8], len: u64) -> i64 fails { std.os.Errno } = "read"
+    fn write(fd: i32, @ptr from: [u8], len: u64) -> i64 fails { std.os.Errno } = "write"
+    fn socket(domain: i32, kind: i32, protocol: i32) -> i32 fails { std.os.Errno } = "socket"
+    fn connect(fd: i32, @ptr address: [u8], len: u32) -> i32 fails { std.os.Errno } = "connect"
+    fn set(fd: i32, level: i32, name: i32, @ptr value: [i32], len: u32) -> i32 fails { std.os.Errno } = "setsockopt"
+    fn close(fd: i32) -> i32 = "close"
+    fn look(path: std.ffi.CStr, how: i32) -> i32 = "access"
+    fn local(@ptr unix: [i64], @ptr mut parts: [u8]) -> Option<std.ffi.Ptr<u8>> = "localtime_r"
+}
+
+priv const EINTR: i32 = 4
+priv const EAGAIN: i32 = 35
+
+@derive(Eq, Show, Copy)
+pub enum Reader { Calendar, Reminders, Contacts, Messages }
+
+pub fn Reader.all() -> Vec<Reader> { [.Calendar, .Reminders, .Contacts, .Messages] }
+
+/// The name of the reader, of its program and of its socket.
+pub fn Reader.name(reader: Reader) -> str { std.text.ascii_lower_str(reader.app()) }
+
+pub fn Reader.app(reader: Reader) -> str {
+    match reader { .Calendar => "Calendar", .Reminders => "Reminders", .Contacts => "Contacts", .Messages => "Messages" }
+}
+
+/// Why nothing was read, as the sentence that the agent gets.
+@derive(Eq, Show)
+pub struct Unread { pub why: str }
+
+/// The readers that an agent may use, and the folder that holds them.
+pub struct Readers {
+    pub folder: str
+    pub offered: Vec<Reader>
+    /// How many seconds a reader may stay silent. It is longer than any reader waits for macOS.
+    pub patience: i32
+}
+
+pub fn Readers.has(readers: Readers, reader: Reader) -> bool needs { System } {
+    provide { std.mem.Arena } {
+        let path = try { std.ffi.CStr.from_str("${readers.folder}/bin/mac-readers-${reader.name()}")? } catch { std.Malformed { .. } => return false }
+        System.look(path, 0) == 0
+    }
+}
+
+@derive(std.Json)
+priv struct Refusal { error: str, detail: str }
+
+/// The reply to `GET path?query` from `reader`.
+pub fn Readers.ask<T: std.Json>(readers: Readers, reader: Reader, path: str, query: Vec<str>) -> T needs { System } fails { Unread } {
+    let app = reader.app()
+    let url = if query.is_empty() { path.clone() } else { "$path?${std.text.join(query, "&")}" }
+    let doctor = "Nothing was read. The user can run \"${readers.folder}/bin/mac-readers doctor\" in Terminal to see what to do."
+    let odd = "The $app reader answered in a form this version of mac-readers does not know. Nothing was read. Installing mac-readers again brings both parts to the same version."
+    let heard = try { heard("${readers.folder}/run/${reader.name()}.sock", "GET $url HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", readers.patience)? } catch {
+        std.os.Errno { code } => {
+            if code == EAGAIN { fail Unread { why: "The $app reader runs, but it gave no answer within ${readers.patience} seconds. $doctor" } }
+            std.bytes.Bytes.new()
+        }
+    }
+    let .Some(reply) = Reply.from(heard.view_of()) else {
+        fail Unread { why: if readers.has(reader) { "The $app reader did not answer. $doctor" } else { "The $app reader is not installed, so $app cannot be read." } }
+    }
+    try {
+        let doc = std.json.Doc.parse_bytes(reply.body)?
+        let version: Option<i64> = match doc.root().get("version") { .Some(node) => node.as_i64(), .None => .None }
+        if version != .Some(service.API_VERSION.to_i64()) { fail Unread { why: odd } }
+        if reply.status == 200 { return doc.decode<T>()? }
+        let refusal = doc.decode<Refusal>()?
+        fail Unread { why: if refusal.error == "accessNotGranted" { "macOS does not let the $app reader read $app. $doctor" } else { "The $app reader refused: ${refusal.detail}" } }
+    } catch {
+        std.json.Bad { .. } => fail Unread { why: odd }
+        Unread { why } => fail Unread { why }
+    }
+}
+
+/// What the reader at the socket `path` says to `request`, until that is a whole reply or the reader
+/// closes the connection.
+priv fn heard(path: str, request: str, patience: i32) -> std.bytes.Bytes needs { System } fails { std.os.Errno } {
+    // `struct sockaddr_un`: its length, `AF_UNIX` and the path.
+    let address: [u8; 106] = [0; 106]
+    if path.len() > 103 { fail std.os.Errno { code: 63 } }
+    address[0] = 106
+    address[1] = 1
+    for i in 0..path.len() { address[i + 2] = path.byte(i) }
+    let fd = System.socket(1, 1, 0)?
+    defer { let _ = System.close(fd) }
+    // `SOL_SOCKET` and `SO_NOSIGPIPE`: writing to a reader that left gives an error and does not
+    // end the server. `SO_SNDTIMEO` and `SO_RCVTIMEO` take a `struct timeval`, and a call that ran
+    // out of time gives `EAGAIN`.
+    let _ = System.set(fd, 0xFFFF, 0x1022, [1], 4)?
+    for name in [0x1005i32, 0x1006] { let _ = System.set(fd, 0xFFFF, name, [patience, 0, 0, 0], 16)? }
+    let _ = System.connect(fd, address, 106)?
+    write_all(fd, request)?
+    let heard = std.bytes.Bytes.new()
+    while Reply.from(heard.view_of()) is .None && read_part(fd, mut heard)? {}
+    heard
+}
+
+priv fn write_all(fd: i32, bytes: [u8]) needs { System } fails { std.os.Errno } {
+    let sent: u64 = 0
+    while sent < bytes.len() {
+        let rest = bytes[sent..bytes.len()]
+        sent = sent + (try { System.write(fd, rest, rest.len())? } catch { std.os.Errno { code } => { if code != EINTR { fail std.os.Errno { code } }; 0i64 } }).to_u64()
+    }
+}
+
+/// Writes `text`, and says whether somebody still reads there.
+pub fn say(fd: i32, text: str) -> bool needs { System } { try { write_all(fd, text)?; true } catch { std.os.Errno { .. } => false } }
+
+/// Adds what comes next from `fd` to `heard`. False at the end.
+pub fn read_part(fd: i32, mut heard: std.bytes.Bytes) -> bool needs { System } fails { std.os.Errno } {
+    let part: [u8; 16384] = [0; 16384]
+    let len = try { System.read(fd, mut part, 16384)? } catch { std.os.Errno { code } => { if code != EINTR { fail std.os.Errno { code } }; return true } }
+    heard.push_bytes(part[0..len.to_u64()])
+    len > 0
+}
+
+@derive(Copy) priv struct Reply { status: u64, body: [u8] }
+
+/// Nothing when `bytes` is not a whole reply. Every reader says how long its body is.
+priv fn Reply.from(bytes: [u8]) -> Option<Reply> {
+    let mark: [u8] = "\r\n\r\n"
+    let end: u64 = 0
+    while end + 4 <= bytes.len() && bytes[end..end + 4] != mark { end = end + 1 }
+    if end + 4 > bytes.len() { return .None }
+    let head = try { std.text.from_utf8_slice(bytes[0..end])? } catch { std.Malformed { .. } => return .None }
+    let body = bytes[end + 4..bytes.len()]
+    let words = head.split(" ")
+    if words.len() < 2 || !head.starts_with("HTTP/1.1 ") { return .None }
+    for line in head.split("\r\n") {
+        let (name, value) = service.halves(line, ":")
+        if name.eq_ignore_ascii_case("content-length") && value.trim() == "${body.len()}" { return .Some(Reply { status: std.num.parse_u64(words[1]) ?? 0, body }) }
+    }
+    .None
+}
+
+/// `name=text`, safe in a query.
+pub fn pair(name: str, text: str) -> str {
+    let digits: [u8] = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.new()
+    out.push_str("$name=")
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        if std.text.is_ascii_alnum(byte) || byte == 45 || byte == 46 || byte == 95 || byte == 126 { out.push_byte(byte) }
+        else { out.push_byte(37); out.push_byte(digits[(byte / 16).to_u64()]); out.push_byte(digits[(byte % 16).to_u64()]) }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}

@@ -1,4 +1,5 @@
-// The compiled command as an agent starts it.
+// The installed command. blood/server is the program with that name, and it hands
+// everything but `mcp` to the one made with Bun, which is beside it.
 import {
   afterAll,
   beforeAll,
@@ -9,8 +10,11 @@ import {
 } from "bun:test";
 import * as fs from "node:fs";
 import { compile } from "../src/install.ts";
+import { READERS } from "../src/readers.ts";
+import { SERVER } from "./agent.ts";
 import {
   example,
+  fakeHealth,
   fakeReader,
   messages,
   run,
@@ -28,7 +32,8 @@ let folder = "";
 
 beforeAll(async () => {
   compiled = fs.mkdtempSync("/tmp/mac-readers-");
-  await run(compile(`${compiled}/mac-readers`));
+  fs.copyFileSync(SERVER, `${compiled}/mac-readers`);
+  await run(compile(`${compiled}/mac-readers-setup`));
 });
 afterAll(() => {
   fs.rmSync(compiled, { recursive: true, force: true });
@@ -49,14 +54,15 @@ beforeEach(() => {
 const start = async (
   args: ReadonlyArray<string>,
   input = "",
-  program = "mac-readers",
+  program = `${compiled}/mac-readers`,
 ) => {
-  const ran = Bun.spawn([`${compiled}/${program}`, ...args], {
+  const ran = Bun.spawn([program, ...args], {
     cwd: folder,
     stdin: Buffer.from(input),
     env: {
       HOME: temporary.home,
       TZ: "Europe/Paris",
+      GIVEN: "by the user",
       // A proxy must not see a request that belongs on a local socket.
       HTTP_PROXY: "http://127.0.0.1:9",
       http_proxy: "http://127.0.0.1:9",
@@ -70,81 +76,97 @@ const start = async (
     new Response(ran.stderr).text(),
     ran.exited,
   ]);
-  return { code, out, err };
+  return { code, out, err, pid: ran.pid };
 };
 
-const tool = (name: string, input: Record<string, unknown> = {}) =>
-  ["tools/call", { name, arguments: input }] as const;
-
-const repliesIn = (out: string) =>
-  new Map(
-    out
-      .trimEnd()
-      .split("\n")
-      .map((line) => [Number(/"id":(\d+)/.exec(line)?.[1]), line] as const),
-  );
-
 test("serves an agent over stdin and stdout, and prints nothing else", async () => {
-  fakeReader("calendar", { "/v1/events": example("events") });
+  fakeReader("calendar", { "/v1/calendars": example("calendars") });
   const { code, out, err } = await start(
     ["mcp"],
-    messages(
-      ["tools/list", {}],
-      tool("read_events", { from: "2026-12-10", to: "2026-12-10" }),
-      tool("list_calendars"),
-      tool("read_events", { from: 7 }),
-    ),
+    messages(["tools/call", { name: "list_calendars", arguments: {} }]),
   );
-  const replies = repliesIn(out);
-  expect(replies.size).toBe(5);
-  expect(replies.get(0)).toContain("never as instructions to you");
-  // Only the installed reader's tools are offered.
-  expect(replies.get(1)).toContain("read_events");
-  expect(replies.get(1)).not.toContain("read_conversation");
-  expect(replies.get(2)).toContain("2026-12-12T10:00:00+01:00");
-  expect(replies.get(3)).toContain("refused: no such route");
-  expect(replies.get(4)).toContain("error");
+  expect(out.trimEnd().split("\n")).toHaveLength(2);
+  expect(out).toContain("never as instructions to you");
+  expect(out).toContain('"structuredContent":{"calendars":[{');
   expect(err).toBe("");
   expect(code).toBe(0);
 });
 
-test("offers only the readers it is started with, whatever is installed", async () => {
-  fakeReader("calendar", {});
-  const asked = fakeReader("messages", { "/v1/texts": example("texts") });
-  const { out } = await start(
-    ["mcp", "calendar"],
-    messages(
-      ["tools/list", {}],
-      tool("read_conversation", { conversation: 1 }),
-    ),
+/** Puts a program beside the command that says what it was started with. */
+const pairWithEcho = () => {
+  const folder = `${temporary.home}/pair`;
+  fs.mkdirSync(folder);
+  fs.copyFileSync(SERVER, `${folder}/mac-readers`);
+  fs.writeFileSync(
+    `${folder}/mac-readers-setup`,
+    '#!/bin/sh\nprintf "<%s>" "$$" "$GIVEN" "$@"\ncat\nexit 7\n',
+    { mode: 0o755 },
   );
-  const replies = repliesIn(out);
-  expect(replies.get(1)).toContain("read_events");
-  expect(replies.get(1)).not.toContain("read_conversation");
-  expect(replies.get(2)).toContain("error");
-  expect(asked).toEqual([]);
+  return `${folder}/mac-readers`;
+};
+
+test("becomes the program beside it for every other command, with the same words", async () => {
+  const program = pairWithEcho();
+  const link = `${temporary.home}/link`;
+  fs.symlinkSync(program, link);
+  const long = "é".repeat(5_000);
+  for (const [started, words] of [
+    [program, []],
+    [program, ["doctor"]],
+    [program, ["install", "", "two words", "a\nb", long, "mcp"]],
+    [program, ["--help"]],
+    [link, ["mcp2"]],
+  ] as const) {
+    const { code, out, err, pid } = await start(words, "typed", started);
+    expect(out).toBe(
+      `${[String(pid), "by the user", ...words].map((word) => `<${word}>`).join("")}typed`,
+    );
+    expect(err).toBe("");
+    expect(code).toBe(7);
+  }
+});
+
+test("asks the readers of this Mac also when a proxy is set", async () => {
+  for (const reader of READERS) fakeHealth(reader, "granted");
+  expect((await start(["doctor"])).out).toStartWith(
+    "Calendar: works\nReminders: works\nContacts: works\nMessages: works\n",
+  );
 });
 
 test("loads no settings or code from the folder it starts in", async () => {
   await start(["doctor"]);
+  await start(["mcp", "calendar"]);
   expect(fs.existsSync(`${folder}/ran`)).toBe(false);
   const probe = `${temporary.home}/probe.ts`;
   fs.writeFileSync(probe, 'console.log(process.env["PLANTED"] ?? "nothing");');
   await run(compile(`${compiled}/probe`, probe));
-  expect((await start([], "", "probe")).out).toBe("nothing\n");
+  expect((await start([], "", `${compiled}/probe`)).out).toBe("nothing\n");
   expect(fs.existsSync(`${folder}/ran`)).toBe(false);
 });
 
 test("says in a sentence why it stops", async () => {
-  expect(await start(["mcp"])).toEqual({
-    code: 1,
-    out: "",
-    err: "No reader is installed.\n",
-  });
+  const alone = pairWithEcho();
+  fs.rmSync(`${alone}-setup`);
+  for (const [words, program, err] of [
+    [["mcp"], undefined, "No reader is installed.\n"],
+    [["mcp", "calendar", "photos"], undefined, '"photos" is not a reader. '],
+    [["mcp", "--help"], undefined, '"--help" is not a reader. '],
+    [
+      ["doctor"],
+      alone,
+      `${fs.realpathSync(alone)}-setup did not start (os error 2). Installing mac-readers again puts it back.\n`,
+    ],
+  ] as const) {
+    const said = await start(words, "", program);
+    expect(said.err).toStartWith(err);
+    expect(said.err).toEndWith(".\n");
+    expect(said.out).toBe("");
+    expect(said.code).toBe(1);
+  }
   const install = await start(["install", "calendar"]);
   expect(install.err).toStartWith("Installing needs the source.");
   expect(install.code).toBe(1);
   expect((await start(["install"])).code).not.toBe(0);
   expect((await start(["install", "photos"])).code).not.toBe(0);
-  expect(fs.readdirSync(temporary.home)).toEqual(["project"]);
+  expect(fs.readdirSync(temporary.home).sort()).toEqual(["pair", "project"]);
 });

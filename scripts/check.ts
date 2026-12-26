@@ -8,7 +8,7 @@ import { affected } from "./affected.ts";
 
 const CHECKS: Readonly<Record<string, string>> = {
   // Blood has no formatter yet.
-  "blood-lint": `bun --no-env-file src/blood.ts lint apple service ${READERS.join(" ")}`,
+  "blood-lint": `bun --no-env-file src/blood.ts lint apple service server ${READERS.join(" ")}`,
   "blood-test": "bun --no-env-file src/blood.ts test rehearsal",
   // The tests start both, the readers' parts on made-up data and the readers.
   rehearsal: "bun --no-env-file scripts/build-rehearsal.ts",

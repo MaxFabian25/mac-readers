@@ -1,0 +1,82 @@
+/// What the readers send and what the tools return. Each field is listed, so a reply that lacks one
+/// is an error and not a gap in the answer.
+namespace server
+
+/// Text or a number that may be null but may not be missing. An `Option` would take both.
+@std.Json(transparent) @derive(std.Json, Copy)
+pub struct OrNull<T> { pub value: Option<T> }
+
+@derive(std.Json)
+pub struct Calendar { id: str, name: str, account: str }
+
+@derive(std.Json)
+pub struct Calendars { pub calendars: Vec<Calendar> }
+
+@derive(std.Json, Copy) pub enum EventStatus { confirmed, tentative }
+
+@derive(std.Json)
+pub struct Event {
+    @std.Json(rename_all: "camelCase") id: str, calendar_id: OrNull<str>, calendar: str, title: str
+    pub start: str, pub end: str, all_day: bool, time_zone: OrNull<str>
+    status: EventStatus, busy: bool, location: OrNull<str>
+}
+
+@derive(std.Json)
+pub struct Events { pub from: str, pub to: str, pub events: Vec<Event> }
+
+@derive(std.Json, Copy) pub enum Priority { none, high, medium, low }
+
+@derive(std.Json)
+pub struct Reminder {
+    @std.Json(rename_all: "camelCase") id: str, list: str, title: str, pub due: OrNull<str>
+    all_day: bool, priority: Priority, notes: OrNull<str>
+}
+
+@derive(std.Json)
+pub struct Reminders { pub reminders: Vec<Reminder> }
+
+@derive(std.Json)
+pub struct Name { pub handle: str, pub name: OrNull<str> }
+
+@derive(std.Json)
+pub struct Names { pub names: Vec<Name> }
+
+@derive(std.Json, Copy) pub enum List { main, unknownSenders, junk, other }
+@derive(std.Json, Copy) pub enum Sent { iMessage, SMS, RCS, satellite, other }
+
+/// `P` is an address from the Messages reader, and a [[Name]] for the agent.
+@derive(std.Json)
+pub struct Conversation<P> {
+    @std.Json(rename_all: "camelCase") pub id: i64, pub is_group: bool, pub list: List, pub blocked: bool, pub group_name: OrNull<str>
+    pub participants: Vec<P>, pub service: Sent, pub last_text_at: str, pub unread_count: i64
+}
+
+@derive(std.Json)
+pub struct Conversations { pub conversations: Vec<Conversation<str>>, pub next: OrNull<str> }
+
+@derive(std.Json)
+pub struct NamedConversations {
+    @std.Json(rename_all: "camelCase") pub conversations: Vec<Conversation<Name>>, pub contact_names: str, pub next: OrNull<str>
+}
+
+@derive(std.Json)
+pub struct Attachment { name: OrNull<str>, @std.Json(rename: "type") kind: OrNull<str> }
+
+@derive(std.Json, Copy) pub enum TextStatus { text, codeRemoved, unreadable }
+
+@derive(std.Json)
+pub struct Text {
+    @std.Json(rename_all: "camelCase") id: i64, pub sent_at: str, from_me: bool, pub sender: OrNull<str>, service: Sent
+    is_read: OrNull<bool>, text: OrNull<str>, text_status: TextStatus, truncated: bool, attachments: Vec<Attachment>
+}
+
+@derive(std.Json)
+pub struct Texts { pub conversation: i64, pub texts: Vec<Text>, pub next: OrNull<str> }
+
+@derive(std.Json)
+pub struct NamedText { @std.Json(flatten: true) pub text: Text, @std.Json(rename: "senderName") pub sender_name: OrNull<str> }
+
+@derive(std.Json)
+pub struct NamedTexts {
+    @std.Json(rename_all: "camelCase") pub conversation: i64, pub texts: Vec<NamedText>, pub contact_names: str, pub next: OrNull<str>
+}

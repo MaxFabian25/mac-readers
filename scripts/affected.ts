@@ -38,7 +38,7 @@ export const affected = (checks: ReadonlyArray<string>) => {
   // A push to main plants the faults too, so an edit in these files alone doesn't
   // wait for them.
   const small = code.every((path) =>
-    /^(?:src\/[\w-]+\.ts|tests\/[\w-]+\.test\.ts|blood\/(?:calendar|reminders|contacts|messages|rehearsal)\/\w+\.blood)$/.test(
+    /^(?:src\/[\w-]+\.ts|tests\/[\w-]+\.test\.ts|blood\/(?:calendar|reminders|contacts|messages|server|rehearsal)\/\w+\.blood)$/.test(
       path,
     ),
   );
