@@ -13,35 +13,11 @@ import { databaseIn, output, startReader, useReader } from "./reader.ts";
 import { runRehearsal } from "./rehearsal.ts";
 
 useTemporaryHome();
-const reader = useReader();
 
 let file: ChatDb;
 beforeEach(() => {
-  file = chatDb(reader.path);
+  file = chatDb(databaseIn(temporary.home));
 });
-/** Puts another database in the place of the one that is there. */
-const replace = (schema: string) => {
-  file.writer.close();
-  fs.rmSync(file.path);
-  file = chatDb(file.path, schema);
-  return file;
-};
-
-const ROUTES = [
-  "/v1/health",
-  "/v1/conversations",
-  "/v1/texts?conversation=1",
-] as const;
-
-/** The health check must give the same reason as a request for data, so that
- * nobody is sent to System Settings for a problem that lies elsewhere. */
-const failsForTheSameReason = async (reason: string) => {
-  for (const route of ROUTES) {
-    const { status, body } = await reader.get(route);
-    expect(status, route).toBe(500);
-    expect(body.detail, route).toContain(reason);
-  }
-};
 
 describe("the statements", () => {
   const FOLDER = `${import.meta.dir}/../blood/messages`;
@@ -180,6 +156,33 @@ describe("the connection", () => {
     chatDb(`${temporary.home}/chat.db`);
     expect(await runRehearsal("settings")).toBe("query_only stayed off");
   });
+});
+
+describe("the database", () => {
+  const reader = useReader();
+  const ROUTES = [
+    "/v1/health",
+    "/v1/conversations",
+    "/v1/texts?conversation=1",
+  ] as const;
+
+  /** Puts another database in the place of the one that is there. */
+  const replace = (schema: string) => {
+    file.writer.close();
+    fs.rmSync(file.path);
+    file = chatDb(file.path, schema);
+    return file;
+  };
+
+  /** The health check must give the same reason as a request for data, so that
+   * nobody is sent to System Settings for a problem that lies elsewhere. */
+  const failsForTheSameReason = async (reason: string) => {
+    for (const route of ROUTES) {
+      const { status, body } = await reader.get(route);
+      expect(status, route).toBe(500);
+      expect(body.detail, route).toContain(reason);
+    }
+  };
 
   test("is closed after each request, also after one that failed", async () => {
     const open = async () =>
@@ -194,9 +197,7 @@ describe("the connection", () => {
       file.writer.run("DROP TABLE IF EXISTS handle");
     }
   }, 20_000);
-});
 
-describe("the database", () => {
   // Messages keeps its newest rows in chat.db-wal until a checkpoint. The reader
   // must see them, which an `immutable` open would not.
   test("gives a text that is still in the -wal file", async () => {

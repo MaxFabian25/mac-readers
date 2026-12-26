@@ -4,6 +4,7 @@
 // same in Blood, and the last tests ask it everything that the others ask here.
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
+import { Schema } from "effect";
 import { read as readHere } from "../src/message-text.ts";
 import type { Writer } from "../src/message-text.ts";
 import { test as temporary, useTemporaryHome } from "./fakes.ts";
@@ -375,6 +376,10 @@ describe("the archive", () => {
 });
 
 describe("the Messages reader in Blood", () => {
+  const readAnswers = Schema.decodeUnknownSync(
+    Schema.fromJsonString(Schema.Array(Schema.Unknown)),
+    { onExcessProperty: "error" },
+  );
   /** What the reader makes of each question. */
   const readInBlood = async (questions: ReadonlyArray<Asked>) => {
     fs.writeFileSync(
@@ -388,7 +393,7 @@ describe("the Messages reader in Blood", () => {
         })),
       ),
     );
-    return JSON.parse(await runRehearsal("texts"));
+    return readAnswers(await runRehearsal("texts"));
   };
   const readsTheSame = async (questions: ReadonlyArray<Asked>) => {
     const answers = await readInBlood(questions);

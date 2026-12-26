@@ -69,7 +69,7 @@ priv fn address(path: str) -> str {
     let address = "file:"
     for i in 0..path.len() {
         let byte = path.byte(i)
-        if std.text.is_ascii_alnum(byte) || byte == '/' || byte == '.' || byte == '-' || byte == '_' { address.push_byte(byte) }
+        if byte < 128 && (std.text.is_ascii_alnum(byte) || byte == '/' || byte == '.' || byte == '-' || byte == '_') { address.push_byte(byte) }
         else { address.push("%"); address.push_hex_u64(byte.to_u64(), 2) }
     }
     address.push("?mode=ro")

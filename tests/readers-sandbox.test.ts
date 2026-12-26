@@ -1,7 +1,7 @@
 // The sandbox of the Calendar, Reminders and Contacts readers. One test asks
 // macOS what a running reader may do. The other enters the same rules and tries.
-// The gate of the Messages reader and its engine have rules of their own, which
-// src/protection.ts tries on the finished programs.
+// The Messages reader has rules of its own, which src/protection.ts tries on the
+// finished program.
 import { expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { createServer } from "node:net";

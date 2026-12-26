@@ -32,8 +32,8 @@ priv fn list_of(code: Option<i64>) -> str {
 }
 
 priv fn service_of(name: Option<str>) -> str {
-    let .Some(name) = name else { return "other" }
-    match service.trimmed(name) { "iMessage" => "iMessage", "SMS" => "SMS", "rcs" => "RCS", "RCS" => "RCS", "iMessageLite" => "satellite", _ => "other" }
+    let .Some(stored) = name else { return "other" }
+    match service.trimmed(stored) { "iMessage" => "iMessage", "SMS" => "SMS", "rcs" => "RCS", "RCS" => "RCS", "iMessageLite" => "satellite", _ => "other" }
 }
 
 pub fn RawConversation.served(move raw: RawConversation) -> Conversation fails { Failed } {

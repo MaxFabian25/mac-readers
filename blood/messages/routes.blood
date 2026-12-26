@@ -86,8 +86,8 @@ priv fn Query.wants_filtered(query: Query) -> bool fails { service.Refused } {
 /// The cursor after a full page, of which `last` is the last row.
 priv fn next(is_more: bool, last: Cursor) -> Option<str> { if is_more { .Some("${last.at}-${last.id}") } else { .None } }
 
-priv fn conversation_list(query: str) -> service.Reply needs { Source } fails { Failed, service.Refused } {
-    let query = Query.parse(query, ["since", "cursor", "limit", "filtered"])?
+priv fn conversation_list(given: str) -> service.Reply needs { Source } fails { Failed, service.Refused } {
+    let query = Query.parse(given,["since", "cursor", "limit", "filtered"])?
     let page = query.page(MAX_CONVERSATIONS, MAX_CONVERSATIONS)?
     let rows = Source.conversations(page, query.wants_filtered()?)?
     let is_more = rows.len() == page.take
@@ -101,8 +101,8 @@ priv fn conversation_list(query: str) -> service.Reply needs { Source } fails { 
     service.Reply.ok(ConversationList { version: service.API_VERSION, conversations, next: next(is_more, last) })
 }
 
-priv fn text_list(query: str) -> service.Reply needs { Source } fails { Failed, service.Refused } {
-    let query = Query.parse(query, ["conversation", "since", "cursor", "limit", "filtered"])?
+priv fn text_list(given: str) -> service.Reply needs { Source } fails { Failed, service.Refused } {
+    let query = Query.parse(given,["conversation", "since", "cursor", "limit", "filtered"])?
     let page = query.page(MAX_TEXTS, DEFAULT_TEXTS)?
     let .Some(conversation) = number(query.conversation ?? "", 10) else { fail service.Refused { detail: "`conversation` must be a conversation id of 1 to 10 digits" } }
     let filtered = query.wants_filtered()?

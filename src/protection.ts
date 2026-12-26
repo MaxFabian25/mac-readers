@@ -1,7 +1,7 @@
 // Tries the finished Messages reader before it gets Full Disk Access: that no
 // other program can put code into it, that it can reach one file and nothing
-// else, and that it keeps a text out of its log. The installer and the tests ask the same. It starts the reader
-// only in a temporary home with a made-up database.
+// else, and that it keeps a text out of its log. The installer and the tests ask
+// the same. It starts the reader only in a temporary home with a made-up database.
 import { Database } from "bun:sqlite";
 import { dlopen, ptr } from "bun:ffi";
 import {
