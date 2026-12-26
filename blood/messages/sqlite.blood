@@ -107,7 +107,7 @@ pub fn Database.allow_only_reading(database: Database) needs { Sqlite, service.M
     if Sqlite.authorize(database.raw, .Some(Sqlite.only_reading()), .None) != 0 { fail database.problem() }
 }
 
-/// SQLite's words up to `most` bytes.
+/// The first 511 bytes of SQLite's words.
 priv fn words(from: std.ffi.Ptr<u8>) -> str needs { service.Mac } {
     let text: [u8; 512] = [0; 512]
     let _ = service.Mac.copy_text(mut text, from, 512)
