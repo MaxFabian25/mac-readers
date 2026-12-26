@@ -5,7 +5,12 @@ import { expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { BUILT } from "../src/install.ts";
 import { chatDb, ns } from "./chat-db.ts";
-import { paths, test as temporary, useTemporaryHome } from "./fakes.ts";
+import {
+  messages,
+  paths,
+  test as temporary,
+  useTemporaryHome,
+} from "./fakes.ts";
 import { databaseIn, ENGINE_PROGRAM, PROGRAM } from "./reader.ts";
 
 useTemporaryHome();
@@ -80,28 +85,10 @@ test("a made-up text reaches an agent through the finished programs", async () =
     const agent = Bun.spawn([`${BUILT}/mac-readers`, "mcp"], {
       env: { HOME: temporary.home, TZ: "Europe/Paris" },
       stdin: Buffer.from(
-        [
-          {
-            id: 0,
-            method: "initialize",
-            params: {
-              protocolVersion: "2025-06-18",
-              capabilities: {},
-              clientInfo: { name: "test", version: "1" },
-            },
-          },
-          { method: "notifications/initialized" },
-          {
-            id: 1,
-            method: "tools/call",
-            params: {
-              name: "read_conversation",
-              arguments: { conversation: 1 },
-            },
-          },
-        ]
-          .map((line) => `${JSON.stringify({ jsonrpc: "2.0", ...line })}\n`)
-          .join(""),
+        messages([
+          "tools/call",
+          { name: "read_conversation", arguments: { conversation: 1 } },
+        ]),
       ),
     });
     const said = await new Response(agent.stdout).text();

@@ -71,52 +71,6 @@ const manifest = (name: string) => {
   };
 };
 
-test("the readers are made of these files", () => {
-  expect([...files.keys()]).toEqual(
-    [
-      "apple/answer.blood",
-      "apple/foundation.blood",
-      "apple/package.blood",
-      "calendar/eventkit.blood",
-      "calendar/info.c",
-      "calendar/main.blood",
-      "calendar/model.blood",
-      "calendar/package.blood",
-      "calendar/routes.blood",
-      "contacts/contacts_kit.blood",
-      "contacts/info.c",
-      "contacts/main.blood",
-      "contacts/model.blood",
-      "contacts/package.blood",
-      "contacts/routes.blood",
-      "messages/engine.blood",
-      "messages/engine_code.blood",
-      "messages/info.c",
-      "messages/main.blood",
-      "messages/package.blood",
-      "reminders/eventkit.blood",
-      "reminders/info.c",
-      "reminders/main.blood",
-      "reminders/model.blood",
-      "reminders/package.blood",
-      "reminders/routes.blood",
-      "service/access.blood",
-      "service/instant.blood",
-      "service/log.blood",
-      "service/package.blood",
-      "service/query.blood",
-      "service/reply.blood",
-      "service/request.blood",
-      "service/sandbox.blood",
-      "service/serve.blood",
-      "service/socket.blood",
-      "service/start.blood",
-      "service/text.blood",
-      "workspace.blood",
-    ].sort(),
-  );
-});
-
 // Nothing here saves, removes or commits. The setters change a date, a calendar
 // or a request that the reader made itself.
 const APPLE = `

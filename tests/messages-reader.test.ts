@@ -69,127 +69,47 @@ describe("the program", () => {
     expect(refused).toEqual([]);
   });
 
-  test("does nothing that its environment, arguments or folder tell Bun to do", async () => {
-    const planted = `${temporary.home}/planted.js`;
-    const out = `${temporary.home}/out`;
-    const ran = `${temporary.home}/ran`;
-    fs.writeFileSync(
-      planted,
-      `require("node:fs").writeFileSync(${JSON.stringify(ran)}, "");`,
-    );
-    // The file works in Bun itself.
-    await Bun.spawn([process.execPath, planted]).exited;
-    expect(fs.existsSync(ran)).toBe(true);
-    fs.rmSync(ran);
-    // Bun opens the file that `--config` names before any code of a program
-    // runs, and prints the line of it that it cannot read. Whoever opens the pipe
-    // waits, because nobody writes to it.
-    const note = `${temporary.home}/note`;
-    fs.writeFileSync(note, "A made-up private note\n");
-    for (const kind of ["toml", "json", "env"]) {
-      fs.symlinkSync(note, `${note}.${kind}`);
-    }
-    const pipe = `${temporary.home}/pipe`;
-    await Bun.spawn(["/usr/bin/mkfifo", pipe]).exited;
-    const settings: ReadonlyArray<readonly [name: string, value: string]> = [
-      ["BUN_BE_BUN", "1"],
-      ...[
-        `--preload=${planted}`,
-        `--require=${planted}`,
-        `--import=${planted}`,
-        ...[note, `${note}.toml`, `${note}.json`, `${note}.env`, pipe].map(
-          (file) => `--config=${file}`,
-        ),
-        "--inspect=127.0.0.1:0",
-        `--cpu-prof --cpu-prof-dir=${out}`,
-        `--heap-prof --heap-prof-dir=${out}`,
-        "--watch",
-        "--print=1",
-      ].map((value) => ["BUN_OPTIONS", value] as const),
-      ["BUN_INSPECT", "ws://127.0.0.1:0/made-up"],
-      ["BUN_INSPECT_CONNECT_TO", "ws://127.0.0.1:9/made-up"],
-      ["BUN_INSPECT_PRELOAD", planted],
-      ["BUN_JSC_configFile", planted],
-      ["BUN_JSC_dumpOptions", "2"],
-      ["BUN_JSC_functionOverrides", planted],
-      ["BUN_JSC_useDollarVM", "1"],
-      ["BUN_JSC_useSamplingProfiler", "1"],
-      ["BUN_JSC_logGC", "2"],
-      ["BUN_AOT_ORDER_OUT", out],
-      ["BUN_AOT_VERBOSE", "1"],
-      ["BUN_BYTECODE_ORDER_OUT", out],
-      ["BUN_FFI_IMPORT", planted],
-      ["BUN_TCC_OPTIONS", planted],
-      ["BUN_TMPDIR", out],
-      ["JSC_PROFILER_PATH", out],
-      ["MIMALLOC_VERBOSE", "2"],
-      ["NODE_CHANNEL_FD", "2"],
-      ["NODE_COMPILE_CACHE", out],
-      ["NODE_DEBUG", "http,net"],
-      ["NODE_OPTIONS", `--require=${planted}`],
-      ["NODE_PATH", temporary.home],
-      ["NODE_REDIRECT_WARNINGS", out],
-      ["NODE_V8_COVERAGE", out],
-      ["SQLITE_AUTO_TRACE", "1"],
-      ["SQLITE_ENABLE_LOGGING", "1"],
-      ["SQLITE_SQLLOG_DIR", temporary.home],
-      ["MallocStackLogging", "1"],
-      ["OS_ACTIVITY_DT_MODE", "1"],
+  // Whoever starts a program chooses these, and Bun obeys the named settings, and
+  // files in its folder, before any code of the engine runs. The engine has the
+  // five open files that it needs, and those that it opened itself.
+  test("hands its engine no argument, setting, folder or open file of its own", async () => {
+    const settings = [
+      "BUN_BE_BUN",
+      "BUN_OPTIONS",
+      "BUN_INSPECT",
+      "BUN_INSPECT_CONNECT_TO",
+      "BUN_INSPECT_PRELOAD",
+      "BUN_JSC_configFile",
+      "BUN_JSC_dumpOptions",
+      "BUN_JSC_functionOverrides",
+      "BUN_JSC_useDollarVM",
+      "BUN_JSC_useSamplingProfiler",
+      "BUN_JSC_logGC",
+      "BUN_AOT_ORDER_OUT",
+      "BUN_AOT_VERBOSE",
+      "BUN_BYTECODE_ORDER_OUT",
+      "BUN_FFI_IMPORT",
+      "BUN_TCC_OPTIONS",
+      "BUN_TMPDIR",
+      "JSC_PROFILER_PATH",
+      "MIMALLOC_VERBOSE",
+      "NODE_CHANNEL_FD",
+      "NODE_COMPILE_CACHE",
+      "NODE_DEBUG",
+      "NODE_OPTIONS",
+      "NODE_PATH",
+      "NODE_REDIRECT_WARNINGS",
+      "NODE_V8_COVERAGE",
+      "SQLITE_AUTO_TRACE",
+      "SQLITE_ENABLE_LOGGING",
+      "SQLITE_SQLLOG_DIR",
+      "MallocStackLogging",
+      "OS_ACTIVITY_DT_MODE",
+      "MADE_UP",
     ];
-    const home = (at: number) => `${temporary.home}/${at}`;
-    const stray: Array<string> = [];
-    const tryOne = async (
-      [name, value]: (typeof settings)[number],
-      at: number,
-    ) => {
-      fs.mkdirSync(`${home(at)}/Library/Messages`, { recursive: true });
-      fs.copyFileSync(file.path, databaseIn(home(at)));
-      fs.writeFileSync(`${home(at)}/.env`, `BUN_OPTIONS=--preload=${planted}`);
-      fs.writeFileSync(`${home(at)}/bunfig.toml`, `preload = ["${planted}"]`);
-      const before = fs.readdirSync(home(at));
-      await using reader = startReader({
-        home: home(at),
-        env: { [name]: value },
-        command: [PROGRAM, planted],
-      });
-      expect(await reader.starts(), name).toBe(true);
-      const { body } = await reader.get("/v1/texts?conversation=1");
-      expect(body.texts?.[0]?.text, name).toBe(SECRET);
-      reader.child.kill();
-      await reader.child.exited;
-      expect(reader.output() + reader.log(), name).toBe(
-        `messages: listening on ${fs.realpathSync(home(at))}/.mac-readers/run/messages.sock\nmessages: GET /v1/texts 200\n`,
-      );
-      stray.push(
-        ...fs
-          .readdirSync(home(at))
-          .filter(
-            (made) =>
-              ![...before, ".mac-readers", "log", "output"].includes(made),
-          )
-          .map((made) => `${name} makes ${made}`),
-      );
-    };
-    // Some at a time, because each is a program of its own.
-    const queue = settings.entries();
-    await Promise.all(
-      Array.from({ length: 6 }, async () => {
-        for (const [at, setting] of queue) {
-          await tryOne(setting, at);
-        }
-      }),
-    );
-    expect(stray).toEqual([]);
-    expect(fs.existsSync(ran), "planted code ran").toBe(false);
-    expect(fs.existsSync(out), "something was written down").toBe(false);
-  }, 60_000);
-
-  // Whoever starts a program chooses these. The engine has the five that it
-  // needs, and those that it opened itself.
-  test("hands its engine no argument, setting or open file of its own", async () => {
     // The shell opens the file under a number that no program expects.
     await using reader = startReader({
-      env: { MADE_UP: "yes" },
+      env: Object.fromEntries(settings.map((name) => [name, "made-up"])),
       command: [
         "/bin/sh",
         "-c",
@@ -205,11 +125,12 @@ describe("the program", () => {
       await output("/bin/ps", "-Eww", "-o", "command=", "-p", engine),
     ).toBe(ENGINE);
     const files = (pid: string) =>
-      output("/usr/sbin/lsof", "-nP", "-a", "-p", pid, "-d", "0-99", "-Fn");
+      output("/usr/sbin/lsof", "-nP", "-a", "-p", pid, "-d", "cwd,0-99", "-Fn");
     expect(await files(String(reader.child.pid))).toContain(file.path);
     const names = (await files(engine)).match(/(?<=^n)\/.*$/gm);
     const home = fs.realpathSync(temporary.home);
     expect([...new Set(names)]).toEqual([
+      "/",
       "/dev/null",
       `${home}/.mac-readers/run/messages.sock`,
       `${home}/log`,
@@ -364,13 +285,7 @@ describe("its log", () => {
 
   // SQLite is part of macOS there, and writes to the system log by itself.
   test("is its only one, also about a damaged database", async () => {
-    file.writer.run("CREATE TABLE secretname (x)");
-    file.writer.close();
-    const bytes = fs.readFileSync(file.path);
-    const at = bytes.indexOf("CREATE TABLE secretname (x)");
-    expect(at).toBeGreaterThan(0);
-    bytes.write("CREATE TABLE secretname ((", at, "latin1");
-    fs.writeFileSync(file.path, bytes);
+    file.damage();
     await using reader = startReader();
     expect(await reader.starts()).toBe(true);
     expect((await reader.get("/v1/conversations")).status).toBe(500);

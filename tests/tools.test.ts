@@ -211,7 +211,12 @@ describe("what the tools return", () => {
   // nobody in the list would have a name.
   test("names for the addresses that the Contacts reader takes", async () => {
     const longest = `${"a".repeat(238)}@example.invalid`;
-    const taken = ["+12025550101", "one+two@example.invalid", longest];
+    const taken = [
+      "+120",
+      "+120255501010000",
+      "50%+two@example.invalid",
+      longest,
+    ];
     const names = fakeReader("contacts", { "/v1/names": example("names") });
     fakeReader("messages", {
       "/v1/conversations": () =>
@@ -229,6 +234,7 @@ describe("what the tools return", () => {
                 "+one@example.invalid",
                 `a${longest}`,
                 "+12",
+                "+1202555010100000",
                 "one@example",
                 "one@.example.invalid",
               ],
@@ -301,23 +307,24 @@ describe("a failure never looks like an empty answer", () => {
   });
 
   test("a reply with a field missing or of another kind", async () => {
-    let body = "";
+    let [status, body] = [200, ""];
     const asked = fakeReader("reminders", {
-      "/v1/reminders": () => new Response(body),
+      "/v1/reminders": () => new Response(body, { status }),
     });
-    for (body of [
-      "[]",
-      "{}",
-      "not json",
-      '{"version":1,"reminders":[{"id":"1","title":"x"}]}',
+    for ([status, body] of [
+      [200, "[]"],
+      [200, "{}"],
+      [200, "not json"],
+      [200, '{"version":1,"reminders":[{"id":"1","title":"x"}]}'],
       // Raised when a field means something else than this command knows.
-      '{"version":2,"reminders":[]}',
-    ]) {
+      [200, '{"version":2,"reminders":[]}'],
+      [400, '{"version":2,"error":"badRequest","detail":"no"}'],
+    ] as const) {
       expect(await sentence("list_reminders"), body).toStartWith(
         '{"failed":"The Reminders reader answered in a form this version',
       );
     }
-    expect(asked).toHaveLength(5);
+    expect(asked).toHaveLength(6);
   });
 
   test("a reader that stops halfway through its reply", async () => {

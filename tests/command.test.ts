@@ -12,6 +12,7 @@ import { compile } from "../src/install.ts";
 import {
   example,
   fakeReader,
+  messages,
   run,
   test as temporary,
   useTemporaryHome,
@@ -71,25 +72,6 @@ const start = async (
   ]);
   return { code, out, err };
 };
-
-const messages = (
-  ...calls: ReadonlyArray<readonly [string, Record<string, unknown>]>
-) =>
-  [
-    {
-      id: 0,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-06-18",
-        capabilities: {},
-        clientInfo: { name: "test", version: "1" },
-      },
-    },
-    { method: "notifications/initialized" },
-    ...calls.map(([method, params], at) => ({ id: at + 1, method, params })),
-  ]
-    .map((message) => `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`)
-    .join("");
 
 const tool = (name: string, input: Record<string, unknown> = {}) =>
   ["tools/call", { name, arguments: input }] as const;

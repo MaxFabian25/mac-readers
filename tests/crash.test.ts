@@ -9,6 +9,7 @@ import { compile } from "../src/install.ts";
 import { chatDb } from "./chat-db.ts";
 import {
   fakeReader,
+  messages,
   run,
   test as temporary,
   useTemporaryHome,
@@ -16,17 +17,6 @@ import {
 import { databaseIn, startReader } from "./reader.ts";
 
 useTemporaryHome();
-
-const HELLO = {
-  jsonrpc: "2.0",
-  id: 0,
-  method: "initialize",
-  params: {
-    protocolVersion: "2025-06-18",
-    capabilities: {},
-    clientInfo: { name: "test", version: "1" },
-  },
-};
 
 /** Makes a stand-in for curl, the program that Bun sends its reports with. */
 const standIn = () => {
@@ -63,7 +53,7 @@ const reportsCrash = async (
     stdin: "pipe",
     stderr: "ignore",
   });
-  await ran.stdin.write(`${JSON.stringify(HELLO)}\n`);
+  await ran.stdin.write(messages());
   await ran.stdin.flush();
   await ran.stdout.getReader().read();
   ran.kill("SIGSEGV");

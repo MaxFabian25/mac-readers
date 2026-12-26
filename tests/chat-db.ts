@@ -1,6 +1,7 @@
 // A made-up Messages database: only the tables and columns that the reader
 // uses, with made-up rows. No test reads a real one.
 import { Database } from "bun:sqlite";
+import { expect } from "bun:test";
 import * as fs from "node:fs";
 import { dirname } from "node:path";
 import { Effect, Schema } from "effect";
@@ -101,7 +102,18 @@ export const chatDb = (path: string, schema = SCHEMA) => {
       date,
     ]);
   };
-  return { path, writer, handle, chat, add };
+  /** Ends the writing and breaks the definition of a table named secretname,
+   * which SQLite then quotes in its error. */
+  const damage = () => {
+    writer.run("CREATE TABLE secretname (x)");
+    writer.close();
+    const bytes = fs.readFileSync(path);
+    const at = bytes.indexOf("CREATE TABLE secretname (x)");
+    expect(at).toBeGreaterThan(0);
+    bytes.write("CREATE TABLE secretname ((", at, "latin1");
+    fs.writeFileSync(path, bytes);
+  };
+  return { path, writer, handle, chat, add, damage };
 };
 export type ChatDb = ReturnType<typeof chatDb>;
 

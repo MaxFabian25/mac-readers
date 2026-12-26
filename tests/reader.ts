@@ -52,36 +52,27 @@ export const ends = async (pid: number) => {
   return false;
 };
 
-/** Starts the reader with `env` and nothing else in its environment. */
-export const startReader = ({
-  home = temporary.home,
-  env = {},
-  command = [PROGRAM],
-}: {
-  home?: string;
-  env?: Record<string, string>;
-  command?: Array<string>;
-} = {}) => {
-  expect(fs.existsSync(PROGRAM), "run `bun run check build` first").toBe(true);
-  const socket = pathsIn(home).socket("messages");
-  const logged = `${home}/log`;
+/** Starts `command` in the temporary home with `env` and nothing else in its
+ * environment. It prints to the file `out` and logs to the file `logged`. */
+export const start = (
+  command: Array<string>,
+  env: Record<string, string>,
+  out: string,
+  logged: string,
+) => {
+  const { home } = temporary;
   const log = () => fs.readFileSync(logged, "utf8");
   // That of an earlier one would say that this one listens.
   fs.rmSync(logged, { force: true });
   const child = Bun.spawn(command, {
     cwd: home,
     env: { HOME: home, ...env },
-    stdout: Bun.file(`${home}/output`),
+    stdout: Bun.file(out),
     stderr: Bun.file(logged),
   });
   return {
     child,
-    socket,
     log,
-    output: () => fs.readFileSync(`${home}/output`, "utf8"),
-    /** The process that reads. The one that was started only starts it. */
-    engine: async () =>
-      Number(await output("/usr/bin/pgrep", "-P", String(child.pid))),
     /** Whether it answers, once it does or has ended. Right after a build, the
      * first start of a program takes seconds. */
     starts: async () => {
@@ -89,17 +80,39 @@ export const startReader = ({
         if (fs.existsSync(logged) && log().includes("listening on")) {
           return true;
         }
-        await Bun.sleep(10);
+        await Bun.sleep(5);
       }
       return false;
-    },
-    get: async (path: string) => {
-      const reply = await fetch(`http://localhost${path}`, { unix: socket });
-      return { status: reply.status, body: readBody(await reply.text()) };
     },
     [Symbol.asyncDispose]: async () => {
       child.kill("SIGKILL");
       await child.exited;
+    },
+  };
+};
+
+/** Starts the finished reader. */
+export const startReader = ({
+  env = {},
+  command = [PROGRAM],
+}: {
+  env?: Record<string, string>;
+  command?: Array<string>;
+} = {}) => {
+  expect(fs.existsSync(PROGRAM), "run `bun run check build` first").toBe(true);
+  const { home } = temporary;
+  const socket = pathsIn(home).socket("messages");
+  const started = start(command, env, `${home}/output`, `${home}/log`);
+  return {
+    ...started,
+    socket,
+    output: () => fs.readFileSync(`${home}/output`, "utf8"),
+    /** The process that reads. The one that was started only starts it. */
+    engine: async () =>
+      Number(await output("/usr/bin/pgrep", "-P", String(started.child.pid))),
+    get: async (path: string) => {
+      const reply = await fetch(`http://localhost${path}`, { unix: socket });
+      return { status: reply.status, body: readBody(await reply.text()) };
     },
   };
 };

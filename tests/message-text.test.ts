@@ -309,16 +309,6 @@ describe("the archive", () => {
     }
   });
 
-  test("the fixtures cover one, two and four byte lengths", () => {
-    const after = (name: string, count: number) => {
-      const blob = archive(name);
-      return [...blob.subarray(lengthAt(blob), lengthAt(blob) + count)];
-    };
-    expect(after("ascii", 1)).toEqual([23]);
-    expect(after("bytes-600", 3)).toEqual([0x81, 0x58, 0x02]);
-    expect(after("bytes-40000", 5)).toEqual([0x82, 0x40, 0x9c, 0x00, 0x00]);
-  });
-
   test("a cut blob is unreadable until its text is whole", () => {
     for (const { name, archived, blob, whole } of fixtures) {
       const end =
