@@ -23,9 +23,9 @@ export const ROUTES: ReadonlyArray<string> = [
 ];
 
 /** The most conversations one reply holds, and the default `limit`. */
-export const MAX_CONVERSATIONS = 50;
+const MAX_CONVERSATIONS = 50;
 /** The most texts one reply holds. */
-export const MAX_TEXTS = 200;
+const MAX_TEXTS = 200;
 /** The texts one reply holds when the request names no `limit`. */
 const DEFAULT_TEXTS = 100;
 
@@ -184,7 +184,6 @@ const refusal = Match.type<StoreError>().pipe(
   Match.exhaustive,
 );
 
-/** Answers one request. */
 export const route = Effect.fnUntraced(
   function* (method: string, host: string | undefined, url: string) {
     const refused = refusalOf(method, host);

@@ -358,6 +358,8 @@ describe("pages", () => {
   test("hold no more than 50 conversations or 200 texts", async () => {
     const path = `${temporary.home}/many.db`;
     const many = chatDb(path);
+    // At once, because hundreds of single writes take seconds on a busy Mac.
+    many.writer.run("BEGIN");
     many.handle(1, "+12025550101");
     for (let id = 1; id <= 60; id++) {
       many.chat(id);
@@ -367,6 +369,7 @@ describe("pages", () => {
     for (let id = 1_001; id <= 1_250; id++) {
       many.add({ id, chat: 2_000 });
     }
+    many.writer.run("COMMIT");
     for (const [limit, served] of [
       ["", 50],
       ["?limit=1", 1],

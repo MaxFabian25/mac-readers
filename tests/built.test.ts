@@ -15,7 +15,6 @@ import { databaseIn, ENGINE_PROGRAM, PROGRAM } from "./reader.ts";
 
 useTemporaryHome();
 
-/** One conversation. */
 const makeDatabase = () => {
   const file = chatDb(databaseIn(temporary.home));
   file.handle(1, "+12025550101");

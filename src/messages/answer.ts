@@ -18,7 +18,6 @@ export const logged = (method: string, url: string, { status }: Reply) => {
   );
 };
 
-/** Answers `request`. */
 export const answer = Effect.fnUntraced(function* (
   request: IncomingMessage,
   response: ServerResponse,

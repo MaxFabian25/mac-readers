@@ -125,12 +125,14 @@ const examine = Effect.fnUntraced(function* (reader: Reader) {
 export const doctor = Effect.fn("doctor")(function* () {
   const paths = pathsIn(yield* Home);
   const fs = yield* FileSystem.FileSystem;
-  const found = yield* Effect.forEach(READERS, examine, { concurrency: 4 });
-  for (const [at, { lines }] of found.entries()) {
-    const [first = "", ...rest] = lines;
-    yield* Console.log(
-      [`${APPS[READERS[at] ?? "calendar"].app}: ${first}`, ...rest].join("\n"),
-    );
+  const found = yield* Effect.forEach(
+    READERS,
+    (reader) =>
+      Effect.map(examine(reader), (one) => ({ ...one, app: APPS[reader].app })),
+    { concurrency: 4 },
+  );
+  for (const { app, lines } of found) {
+    yield* Console.log(`${app}: ${lines.join("\n")}`);
   }
   if (!(yield* fs.exists(paths.command))) {
     return yield* new NotReady({
@@ -143,10 +145,10 @@ To connect an agent, run the line for yours once:
   Claude Code:  claude mcp add --scope user mac-readers -- "${paths.command}" mcp
   Codex:        codex mcp add mac-readers -- "${paths.command}" mcp
   Another one:  add an MCP server with the command ${paths.command} and the argument mcp`);
-  const waiting = READERS.filter((_, at) => found[at]?.ready === false);
+  const waiting = found.filter(({ ready }) => !ready);
   if (waiting.length > 0) {
     return yield* new NotReady({
-      message: `\nNot ready yet: ${waiting.map((reader) => APPS[reader].app).join(", ")}. See above.`,
+      message: `\nNot ready yet: ${waiting.map(({ app }) => app).join(", ")}. See above.`,
     });
   }
 });

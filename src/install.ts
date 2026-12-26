@@ -14,7 +14,7 @@ const ROOT = `${import.meta.dir}/..`;
 /** Where `build` leaves the signed programs. */
 export const BUILT = `${ROOT}/target/mac-readers`;
 
-export class InstallFailed extends Schema.TaggedError<
+class InstallFailed extends Schema.TaggedError<
   InstallFailed,
   { readonly brand: unique symbol }
 >()("InstallFailed", { message: Schema.String }) {}
@@ -191,7 +191,7 @@ const tested = Effect.gen(function* () {
   const remote = yield* git("ls-remote", "--exit-code", repository, ref);
   const head = (yield* git("rev-parse", "--verify", "HEAD")).trim();
   const changes = yield* git("status", "--porcelain", "--untracked-files=all");
-  if (!head || remote !== `${head}\t${ref}\n` || changes !== "") {
+  if (remote !== `${head}\t${ref}\n` || changes !== "") {
     return yield* failed(
       "Install from a clean checkout of the tested branch on GitHub.",
     );

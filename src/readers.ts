@@ -1,7 +1,7 @@
 // The four readers and where their files are. blood/service/start.blood and
 // blood/messages/main.blood name the same folder and sockets.
 import { homedir } from "node:os";
-import { Context, Schema } from "effect";
+import { Context } from "effect";
 
 export const READERS = [
   "calendar",
@@ -10,8 +10,7 @@ export const READERS = [
   "messages",
 ] as const;
 
-export const Reader = Schema.Literals(READERS);
-export type Reader = typeof Reader.Type;
+export type Reader = (typeof READERS)[number];
 
 /** The app's name, and the list in System Settings that holds its permission. */
 export const APPS: Readonly<
