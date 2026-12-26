@@ -209,7 +209,7 @@ const localOrNull = (at: string | null) => (at === null ? null : local(at));
 /** The shapes the Contacts reader accepts. One other handle would make it
  * refuse the whole request. */
 const LOOKUP =
-  /^(\+\d{3,15}|[\w.%+-]+@[A-Za-z0-9-][A-Za-z0-9.-]*\.[A-Za-z0-9-]+)$/;
+  /^(\+\d{3,15}|(?!\+|.{255})[\w.%+-]+@[A-Za-z0-9-][A-Za-z0-9.-]*\.[A-Za-z0-9-]+)$/;
 
 const askNames = (ask: Ask) => (handles: ReadonlyArray<string>) =>
   ask(
