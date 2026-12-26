@@ -11,8 +11,7 @@ priv fn run() needs { Sqlite, service.Clients, service.LogFile, service.Mac, ser
     let home = service.home()?
     let database = "$home/Library/Messages/chat.db"
     // `HOME` was the last setting that this program needs.
-    forget_settings()
-    keep_no_log()?
+    choose_settings()?
     let inside = service.start_for_database(READER, home, database)?
     provide { ChatDb(database) } { service.serve(inside, READER, routes()) { request => route(request) }? }
 }

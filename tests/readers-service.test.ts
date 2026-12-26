@@ -1,7 +1,7 @@
 // What the Calendar, Reminders and Contacts readers share: the private socket,
-// the server and the log, in the program of blood/rehearsal. The gate of the
-// Messages reader opens its socket with the same code, and
-// messages-socket.test.ts tries the ways in which that must refuse.
+// the server and the log, in the program of blood/rehearsal. The Messages reader
+// opens its socket with the same code, and messages-socket.test.ts tries the ways
+// in which that must refuse.
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { connect } from "node:net";

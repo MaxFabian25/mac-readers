@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import { createServer } from "node:net";
 import { chatDb } from "./chat-db.ts";
 import { paths, test as temporary, useTemporaryHome } from "./fakes.ts";
-import { databaseIn, ends, request, send, startReader } from "./reader.ts";
+import { databaseIn, request, send, startReader } from "./reader.ts";
 
 useTemporaryHome();
 
@@ -96,11 +96,9 @@ describe("the socket", () => {
       `another process already listens on ${socket}`,
     );
     expect(await health()).toEndWith(HEALTH);
-    // A reader that is killed leaves its socket behind. Its engine listens there
-    // until it notices.
-    const engine = await first.engine();
+    // A reader that is killed leaves its socket behind.
     first.child.kill("SIGKILL");
-    expect(await ends(engine)).toBe(true);
+    await first.child.exited;
     expect(fs.lstatSync(socket).isSocket(), "nothing was left").toBe(true);
     await using second = startReader();
     expect(await second.starts(), second.log()).toBe(true);

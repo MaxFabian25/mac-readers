@@ -1,25 +1,31 @@
-// How the Messages reader opens the database: read-only by flag and by URI, with
-// `query_only` on and an authorizer that lets it only read, seeing the newest rows
-// in the -wal file, and failing with a reason that holds no data. Every statement
-// it runs is listed here.
+// How the Messages reader opens the database: read-only by flag and by address,
+// with `query_only` on and an authorizer that lets it only read, seeing the newest
+// rows in the -wal file, and failing with a reason that holds no data. Every
+// statement it runs is listed here.
 import { constants, Database } from "bun:sqlite";
-import { beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
-import { DatabaseSync } from "node:sqlite";
-import { Effect } from "effect";
-import * as statements from "../src/messages/sql.ts";
-import { open } from "../src/messages/store.ts";
 import { SCHEMA } from "../src/protection.ts";
-import { chatDb, get } from "./chat-db.ts";
+import { chatDb } from "./chat-db.ts";
 import type { ChatDb } from "./chat-db.ts";
 import { test as temporary, useTemporaryHome } from "./fakes.ts";
+import { databaseIn, output, startReader, useReader } from "./reader.ts";
+import { runRehearsal } from "./rehearsal.ts";
 
 useTemporaryHome();
+const reader = useReader();
 
 let file: ChatDb;
 beforeEach(() => {
-  file = chatDb(`${temporary.home}/chat.db`);
+  file = chatDb(reader.path);
 });
+/** Puts another database in the place of the one that is there. */
+const replace = (schema: string) => {
+  file.writer.close();
+  fs.rmSync(file.path);
+  file = chatDb(file.path, schema);
+  return file;
+};
 
 const ROUTES = [
   "/v1/health",
@@ -29,44 +35,51 @@ const ROUTES = [
 
 /** The health check must give the same reason as a request for data, so that
  * nobody is sent to System Settings for a problem that lies elsewhere. */
-const failsForTheSameReason = async (path: string, reason: string) => {
+const failsForTheSameReason = async (reason: string) => {
   for (const route of ROUTES) {
-    const { status, body } = await get(path, route);
+    const { status, body } = await reader.get(route);
     expect(status, route).toBe(500);
     expect(body.detail, route).toContain(reason);
   }
 };
 
 describe("the statements", () => {
-  const { SETTINGS, QUERY_ONLY, ENCODING, READS } = statements;
+  const FOLDER = `${import.meta.dir}/../blood/messages`;
+  const sources = fs
+    .readdirSync(FOLDER)
+    .filter((name) => name.endsWith(".blood"))
+    .map(
+      (name) => [name, fs.readFileSync(`${FOLDER}/${name}`, "utf8")] as const,
+    );
+  const sourceOf = (file: string) =>
+    sources.find(([name]) => name === file)?.[1] ?? "";
+  const statements = new Map(
+    [
+      ...sourceOf("sql.blood").matchAll(
+        /^priv const (\w+): str = (?:"""\n([\s\S]*?)"""|"(.*)")$/gm,
+      ),
+    ].map(([, name = "", long, short = ""]) => [name, (long ?? short).trim()]),
+  );
 
   test("are the listed ones, and each one only reads", () => {
-    expect(Object.keys(statements).sort()).toEqual([
+    // Settings of the connection, which leave no trace in the database.
+    const settings = {
+      QUERY_ONLY_ON: "PRAGMA query_only = 1",
+      TEMPORARY_IN_MEMORY: "PRAGMA temp_store = MEMORY",
+      QUERY_ONLY: "PRAGMA query_only",
+      ENCODING: "PRAGMA encoding",
+    };
+    for (const [name, statement] of Object.entries(settings)) {
+      expect(statements.get(name)).toBe(statement);
+      statements.delete(name);
+    }
+    expect([...statements.keys()].sort()).toEqual([
       "ATTACHMENTS",
       "CONVERSATION",
       "CONVERSATIONS",
-      "ENCODING",
       "PARTICIPANTS",
       "PROBE",
-      "QUERY_ONLY",
-      "READS",
-      "SETTINGS",
       "TEXTS",
-    ]);
-    // Settings of the connection, which leave no trace in the database.
-    expect([...SETTINGS, QUERY_ONLY, ENCODING]).toEqual([
-      "PRAGMA query_only = 1",
-      "PRAGMA temp_store = MEMORY",
-      "PRAGMA query_only",
-      "PRAGMA encoding",
-    ]);
-    expect([...READS]).toEqual([
-      statements.PROBE,
-      statements.CONVERSATIONS,
-      statements.PARTICIPANTS,
-      statements.CONVERSATION,
-      statements.TEXTS,
-      statements.ATTACHMENTS,
     ]);
     // SQLite's own account of what a statement does. A transaction that writes
     // has a 1 in its second place.
@@ -86,118 +99,101 @@ describe("the statements", () => {
     ]) {
       expect(writes(planted), planted).toBe(true);
     }
-    for (const statement of READS) {
+    for (const statement of statements.values()) {
       expect(statement).toMatch(/^(?:SELECT|WITH) /);
       expect(statement).not.toContain(";");
       expect(writes(statement), statement).toBe(false);
     }
   });
 
+  // The words of a request reach SQLite only as whole numbers.
   test("are all that the reader runs", () => {
-    const folder = `${import.meta.dir}/../src/messages`;
-    const sources = fs
-      .readdirSync(folder)
-      .map(
-        (name) => [name, fs.readFileSync(`${folder}/${name}`, "utf8")] as const,
-      );
-    const using = (pattern: RegExp) =>
-      sources
-        .filter(([, source]) => pattern.test(source))
-        .map(([name]) => name);
-    expect(using(/bun:sqlite|node:sqlite/)).toEqual(["store.ts"]);
-    expect(using(/\b(?:SELECT|PRAGMA|INSERT|UPDATE|DELETE|ATTACH) /)).toEqual([
-      "sql.ts",
-    ]);
-    const store = sources.find(([name]) => name === "store.ts")?.[1] ?? "";
-    // Every way that a DatabaseSync has to run a statement or load code.
+    const sql = sourceOf("sql.blood").replace(/^\s*\/\/.*$/gm, "");
+    expect(sql.match(/\bconst\b/g)).toHaveLength(10);
+    expect(sql).not.toContain("$");
     expect(
-      store.match(
-        /\.(?:exec|prepare|createTagStore|function|aggregate|createSession|applyChangeset|enableLoadExtension|loadExtension|deserialize|backup)\([^)]*\)/g,
-      ),
-    ).toEqual([".prepare(statement)", ".exec(setting)", ".prepare(statement)"]);
-    expect(store.match(/new DatabaseSync\(/g)).toHaveLength(1);
-    // The words of a request reach SQLite only as values.
-    expect(store).toContain("SETTINGS.forEach((setting)");
-    expect(store).toContain("READS.forEach((statement)");
-    const passed = store.match(/\bdatabase,\s*[A-Z_]+/g);
-    expect(passed?.map((call) => call.replace(/.*\s/s, "")).sort()).toEqual([
-      "ATTACHMENTS",
-      "CONVERSATION",
-      "CONVERSATIONS",
-      "ENCODING",
-      "PARTICIPANTS",
-      "PROBE",
-      "QUERY_ONLY",
-      "TEXTS",
+      sources
+        .filter(([, source]) =>
+          /\b(?:SELECT|PRAGMA|INSERT|UPDATE|DELETE|ATTACH) /.test(source),
+        )
+        .map(([name]) => name),
+    ).toEqual(["sql.blood"]);
+    const ran = sources.flatMap(([name, source]) =>
+      [
+        ...source.matchAll(
+          /(?:Sqlite\.prepare|(?<!fn Database)\.(?:run|do))\([^),]*(?:, statement\b)?/g,
+        ),
+      ].map(([call]) => `${name} ${call}`),
+    );
+    expect(ran.sort()).toEqual([
+      "sqlite.blood Sqlite.prepare(database.raw, statement",
+      "store.blood .do(PROBE",
+      "store.blood .do(QUERY_ONLY_ON",
+      "store.blood .do(TEMPORARY_IN_MEMORY",
+      "store.blood .run(ATTACHMENTS",
+      "store.blood .run(CONVERSATION",
+      "store.blood .run(CONVERSATIONS",
+      "store.blood .run(ENCODING",
+      "store.blood .run(PARTICIPANTS",
+      "store.blood .run(QUERY_ONLY",
+      "store.blood .run(TEXTS",
+      "store.blood .run(statement",
+      "store.blood .run(statement",
     ]);
+    expect(sourceOf("store.blood")).toContain(
+      "for statement in [PROBE, CONVERSATIONS, PARTICIPANTS, CONVERSATION, TEXTS, ATTACHMENTS] {",
+    );
   });
 });
 
 describe("the connection", () => {
-  // Each of the three alone keeps every write out, so one that breaks is not
-  // enough. `ATTACH` writes nothing, and would open another file.
-  test("may only read, by its authorizer, by query_only and by how it opens the file", async () => {
-    file.handle(1, "+12025550101");
+  // Each protection alone keeps every write out, so one that breaks is not enough.
+  // `ATTACH` writes nothing, and would open another file.
+  test("may only read, by its authorizer and by how it opens the file", async () => {
+    const other = chatDb(`${temporary.home}/chat.db`);
+    other.handle(1, "+12025550101");
     const writes = [
       "INSERT INTO handle (id) VALUES ('+12025550102')",
       "UPDATE handle SET id = 'x'",
       "DELETE FROM handle",
       "CREATE TABLE planted (x)",
     ];
-    const others = ["PRAGMA query_only = 0", `ATTACH '${file.path}' AS other`];
-    /** What SQLite says when the reader's connection runs each statement. */
-    const refusals = (
-      connection: DatabaseSync,
-      statements: ReadonlyArray<string>,
-    ) =>
-      statements.map((statement) => {
-        try {
-          connection.exec(statement);
-          return `${statement} went through`;
-        } catch (error) {
-          return error instanceof Error ? error.message : error;
-        }
-      });
-    const said = await Effect.runPromise(
-      open(file.path).pipe(
-        Effect.map((connection) => {
-          const byAuthorizer = refusals(connection, [...writes, ...others]);
-          connection.setAuthorizer(null);
-          const setting = connection.prepare("PRAGMA query_only").all();
-          const byQueryOnly = refusals(connection, writes);
-          connection.exec("PRAGMA query_only = 0");
-          const byOpening = refusals(connection, writes);
-          return { byAuthorizer, setting, byQueryOnly, byOpening };
-        }),
-        Effect.scoped,
-      ),
+    const others = ["PRAGMA query_only = 0", `ATTACH '${other.path}' AS other`];
+    fs.writeFileSync(
+      `${temporary.home}/statements.json`,
+      JSON.stringify({ writes, others }),
     );
-    const readonly = writes.map(() => "attempt to write a readonly database");
-    expect(said).toEqual({
-      byAuthorizer: [...writes, ...others].map(() => "not authorized"),
-      setting: [{ query_only: 1n }],
-      byQueryOnly: readonly,
-      byOpening: readonly,
+    expect(JSON.parse(await runRehearsal("writes"))).toEqual({
+      by_authorizer: [...writes, ...others].map(
+        () => "Error code 23: authorization denied",
+      ),
+      by_opening: writes.map(
+        () => "Error code 8: attempt to write a readonly database",
+      ),
     });
-    expect(file.writer.query("SELECT id FROM handle").all()).toEqual([
+    expect(other.writer.query("SELECT id FROM handle").all()).toEqual([
       { id: "+12025550101" },
     ]);
   });
 
   test("reads nothing when query_only did not come on", async () => {
-    using exec = spyOn(DatabaseSync.prototype, "exec");
-    exec.mockReturnValue(undefined);
-    await failsForTheSameReason(file.path, "query_only stayed off");
+    chatDb(`${temporary.home}/chat.db`);
+    expect(await runRehearsal("settings")).toBe("query_only stayed off");
   });
 
   test("is closed after each request, also after one that failed", async () => {
-    using close = spyOn(DatabaseSync.prototype, "close");
-    expect((await get(file.path, "/v1/health")).status).toBe(200);
-    expect(close).toHaveBeenCalledTimes(1);
-    file.writer.run("DROP TABLE handle");
-    expect((await get(file.path, "/v1/health")).status).toBe(500);
-    expect(close).toHaveBeenCalledTimes(2);
-  });
+    const open = async () =>
+      (await output("/usr/sbin/lsof", "-p", String(reader.pid))).match(
+        /chat\.db/g,
+      );
+    for (const status of [200, 500]) {
+      for (const route of ROUTES.slice(0, 2)) {
+        expect((await reader.get(route)).status).toBe(status);
+      }
+      expect(await open()).toBeNull();
+      file.writer.run("DROP TABLE IF EXISTS handle");
+    }
+  }, 20_000);
 });
 
 describe("the database", () => {
@@ -212,7 +208,7 @@ describe("the database", () => {
     file.writer.run("PRAGMA wal_checkpoint(TRUNCATE)");
     file.add({ id: 2, chat: 1 });
     expect(fs.statSync(`${file.path}-wal`).size).toBeGreaterThan(0);
-    const { status, body } = await get(file.path, "/v1/texts?conversation=1");
+    const { status, body } = await reader.get("/v1/texts?conversation=1");
     expect(status).toBe(200);
     expect(body.texts?.map(({ id }) => id)).toEqual([2, 1]);
   });
@@ -221,12 +217,12 @@ describe("the database", () => {
   // owner may not read stands in for it.
   test("that may not be opened is denied", async () => {
     fs.chmodSync(file.path, 0o000);
-    expect(await get(file.path, "/v1/health")).toEqual({
+    expect(await reader.get("/v1/health")).toEqual({
       status: 200,
       body: { version: 1, reader: "messages", access: "denied" },
     });
     for (const route of ROUTES.slice(1)) {
-      expect(await get(file.path, route), route).toEqual({
+      expect(await reader.get(route), route).toEqual({
         status: 403,
         body: {
           version: 1,
@@ -239,36 +235,30 @@ describe("the database", () => {
   });
 
   test("that is missing is no missing permission", async () => {
-    const path = `${temporary.home}/missing.db`;
-    await failsForTheSameReason(path, "there is no such file");
-    expect(fs.existsSync(path), "the open created a file").toBe(false);
+    fs.rmSync(file.path);
+    await failsForTheSameReason("there is no such file");
+    expect(fs.existsSync(file.path), "the open created a file").toBe(false);
   });
 
   test("that is locked is no missing permission", async () => {
     file.writer.run("BEGIN EXCLUSIVE");
-    await failsForTheSameReason(file.path, "database is locked");
+    await failsForTheSameReason("database is locked");
   }, 20_000);
 
   test("without a column names it and gives no data", async () => {
-    const path = `${temporary.home}/older.db`;
-    const older = chatDb(
-      path,
-      SCHEMA.replace(", is_blackholed INTEGER DEFAULT 0", ""),
-    );
-    older.writer.run(
+    replace(SCHEMA.replace(", is_blackholed INTEGER DEFAULT 0", "")).writer.run(
       "INSERT INTO chat (ROWID, display_name) VALUES (1, 'Made-up private name')",
     );
-    const { body } = await get(path, "/v1/conversations");
+    const { body } = await reader.get("/v1/conversations");
     expect(body.error).toBe("schemaChanged");
     expect(JSON.stringify(body)).not.toContain("Made-up private name");
-    await failsForTheSameReason(path, "is_blackholed");
+    await failsForTheSameReason("is_blackholed");
   });
 
   // The reader takes the bytes of a text as they are stored. Apple stores UTF-8.
   test("with texts in another encoding gives no data", async () => {
-    const path = `${temporary.home}/utf-16.db`;
-    chatDb(path, `PRAGMA encoding = 'UTF-16le';${SCHEMA}`);
-    await failsForTheSameReason(path, "its texts are not in UTF-8");
+    replace(`PRAGMA encoding = 'UTF-16le';${SCHEMA}`);
+    await failsForTheSameReason("its texts are not in UTF-8");
   });
 
   // SQLite's own words can name what is in the file. The reader gives only its
@@ -278,16 +268,18 @@ describe("the database", () => {
     const damaged = new Database(file.path, constants.SQLITE_OPEN_READONLY);
     expect(() => damaged.query("SELECT 1 FROM chat")).toThrow("secretname");
     damaged.close();
-    await failsForTheSameReason(file.path, "reading chat.db failed");
+    await failsForTheSameReason("reading chat.db failed");
     for (const route of ROUTES) {
-      const { body } = await get(file.path, route);
+      const { body } = await reader.get(route);
       expect(JSON.stringify(body), route).not.toContain("secretname");
     }
   });
 
-  test("in a folder whose name means something in a URI still opens", async () => {
-    const path = `${temporary.home}/a?b#c%d e/chat.db`;
-    chatDb(path);
-    expect((await get(path, "/v1/health")).body.access).toBe("granted");
+  test("in a folder whose name means something in an address or a sandbox rule still opens", async () => {
+    const home = `${fs.realpathSync(temporary.home)}/a?b#c%d "e\\é`;
+    chatDb(databaseIn(home));
+    await using odd = startReader({ home });
+    expect(await odd.starts(), odd.log()).toBe(true);
+    expect((await odd.get("/v1/health")).body.access).toBe("granted");
   });
 });

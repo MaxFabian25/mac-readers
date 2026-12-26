@@ -1,13 +1,12 @@
 // Looks inside the built readers for what they can ask macOS to do. Each list
 // is complete, so one more library, call or permission fails here. Run
 // `bun run check build` first. Anyone can do the same by hand with `otool -L`
-// and `strings` on an installed reader. What the engine of the Messages reader
-// can do does not show from the outside, so tests/messages-reader.test.ts runs it.
+// and `strings` on an installed reader.
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Console, Effect, FileSystem, Schema } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { BUILT } from "../src/install.ts";
-import { ENGINE, labelOf } from "../src/readers.ts";
+import { labelOf } from "../src/readers.ts";
 
 /** Texts and lists, which hold only what the reader has already. The first one is
  * no call but what Blood prints before the places where a program stopped. */
@@ -62,9 +61,9 @@ interface Expected {
   readonly entitlements: ReadonlyArray<string>;
   /** Every Objective-C method that takes an argument. A method without one
    * cannot name anything to save or remove. */
-  readonly calls?: ReadonlyArray<string>;
+  readonly calls: ReadonlyArray<string>;
   /** Every function and class of macOS, without those in RUNTIME. */
-  readonly imports?: ReadonlyArray<string>;
+  readonly imports: ReadonlyArray<string>;
   /** Every other library. */
   readonly libraries: ReadonlyArray<string>;
 }
@@ -146,31 +145,23 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
       "stringWithUTF8String:",
     ],
   },
-  // It starts the next one and reads nothing.
   "mac-readers-messages": {
     identifier: labelOf("messages"),
     frameworks: [],
     permission: [],
     entitlements: [],
-    calls: ["backtrace:"],
-    // How it starts the engine: in a sandbox, as the program with the right hash
-    // by macOS's rule, and by its own look at what runs. It opens /dev/null.
+    // No call but the start of the address that SQLite gets.
+    calls: ["backtrace:", "file:"],
+    // It opens its file through SQLite alone. `access` says whether that exists,
+    // and `setenv` changes its own settings.
     imports: list(`${SHARED}
-      _NSGetExecutablePath amfi_launch_constraint_set_spawnattr chdir csops dup2
-      fork kill open pipe posix_spawn posix_spawn_file_actions_adddup2
-      posix_spawn_file_actions_init posix_spawnattr_init
-      posix_spawnattr_setflags waitpid
+      accept access clock_gettime_nsec_np poll setenv setsockopt
+      sqlite3_bind_int64 sqlite3_busy_timeout sqlite3_close sqlite3_column_blob
+      sqlite3_column_bytes sqlite3_column_int64 sqlite3_column_type
+      sqlite3_errmsg sqlite3_errstr sqlite3_extended_errcode sqlite3_finalize
+      sqlite3_open_v2 sqlite3_prepare_v2 sqlite3_set_authorizer sqlite3_step
     `),
-    libraries: ["libSystem.B"],
-  },
-  // It opens a file and calls no Apple framework at all. These libraries are what
-  // Bun itself needs. It opens one more when it reads, which is SQLite.
-  [ENGINE]: {
-    identifier: `${labelOf("messages")}.engine`,
-    frameworks: [],
-    permission: [],
-    entitlements: [],
-    libraries: ["libSystem.B", "libc++.1", "libicucore.A", "libresolv.9"],
+    libraries: ["libSystem.B", "libsqlite3"],
   },
 };
 
@@ -216,11 +207,7 @@ const program = Effect.gen(function* () {
     const { frameworks, permission, entitlements, calls, imports, libraries } =
       expected;
     // Without `-a` it leaves out the machine code, where bytes can look like text.
-    // It cannot read a program from Bun, and that has no machine code to confuse.
-    const strings =
-      name === ENGINE
-        ? new TextDecoder("latin1").decode(yield* fs.readFile(binary))
-        : yield* print("/usr/bin/strings", binary);
+    const strings = yield* print("/usr/bin/strings", binary);
     const linked = yield* print("/usr/bin/otool", "-L", binary);
     compare("frameworks", found(linked, /\/(\w+)\.framework\//g), frameworks);
     compare("libraries", found(linked, /\/([^/]+)\.dylib /g), libraries);
@@ -229,19 +216,17 @@ const program = Effect.gen(function* () {
       found(strings, /<key>(\w+UsageDescription)<\/key>/g),
       permission,
     );
-    if (calls !== undefined && imports !== undefined) {
-      compare("calls", found(strings, /^([a-zA-Z]\w*:(?:\w+:)*)$/gm), calls);
-      const code = spelled(yield* print("/usr/bin/otool", "-tv", binary));
-      const settings = `${strings}\n${code.replaceAll("BLOOD_", "\nBLOOD_")}`;
-      compare("settings", found(settings, /^(BLOOD_\w+)/gm), SETTINGS);
-      compare(
-        "imports",
-        found(yield* print("/usr/bin/nm", "-u", binary), /^_(\S+)$/gm).filter(
-          (one) => !RUNTIME.includes(one),
-        ),
-        imports,
-      );
-    }
+    compare("calls", found(strings, /^([a-zA-Z]\w*:(?:\w+:)*)$/gm), calls);
+    const code = spelled(yield* print("/usr/bin/otool", "-tv", binary));
+    const settings = `${strings}\n${code.replaceAll("BLOOD_", "\nBLOOD_")}`;
+    compare("settings", found(settings, /^(BLOOD_\w+)/gm), SETTINGS);
+    compare(
+      "imports",
+      found(yield* print("/usr/bin/nm", "-u", binary), /^_(\S+)$/gm).filter(
+        (one) => !RUNTIME.includes(one),
+      ),
+      imports,
+    );
     const signature = yield* print(
       "/usr/bin/codesign",
       "-d",

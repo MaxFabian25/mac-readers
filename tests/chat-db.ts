@@ -4,9 +4,7 @@ import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
 import * as fs from "node:fs";
 import { dirname } from "node:path";
-import { Effect, Schema } from "effect";
-import { route } from "../src/messages/routes.ts";
-import { Messages, messagesAt } from "../src/messages/store.ts";
+import { Schema } from "effect";
 import { SCHEMA } from "../src/protection.ts";
 
 /** An archived body that NSArchiver wrote from a made-up string. */
@@ -156,22 +154,3 @@ const Body = Schema.Struct({
 export const readBody = Schema.decodeUnknownSync(Schema.fromJsonString(Body), {
   onExcessProperty: "error",
 });
-
-/** Sends `GET url` to the routes with `Host: localhost`, or what `other` says,
- * and gives the status and the body. */
-export const ask = async (
-  messages: Messages["Service"],
-  url: string,
-  {
-    method = "GET",
-    host = "localhost",
-  }: { method?: string; host?: string } = {},
-) => {
-  const { status, body } = await Effect.runPromise(
-    route(method, host, url).pipe(Effect.provideService(Messages, messages)),
-  );
-  return { status, body: readBody(body) };
-};
-
-/** `ask` on the database at `path`, opened as the reader opens it. */
-export const get = (path: string, url: string) => ask(messagesAt(path), url);

@@ -1,0 +1,86 @@
+/// What a test cannot ask the finished Messages reader: how it reads any bytes, and whether each
+/// protection of its connection works without the others.
+namespace rehearsal
+
+@derive(std.Json)
+struct Asked { text: Option<Vec<u8>>, body: Option<Vec<u8>>, to: Option<Vec<str>>, from: Option<str> }
+
+@derive(std.Json)
+struct Answer { status: str, text: Option<str> }
+
+@derive(std.Json)
+struct Statements { writes: Vec<str>, others: Vec<str> }
+
+@derive(std.Json)
+struct Refusals { by_authorizer: Vec<str>, by_opening: Vec<str> }
+
+extern service Planted {
+    @c_symbol("mac_readers_ignoring_settings") fn ignoring_settings() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, i32, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>) -> i32>
+}
+
+/// Makes SQLite take a `PRAGMA name = value` and do nothing, with `SQLITE_IGNORE`.
+@c_fn("mac_readers_ignoring_settings")
+pub fn ignoring_settings(_: Option<std.ffi.Ptr<u8>>, step: i32, _: Option<std.ffi.Ptr<u8>>, value: Option<std.ffi.Ptr<u8>>, _: Option<std.ffi.Ptr<u8>>, _: Option<std.ffi.Ptr<u8>>) -> i32 {
+    if step == 19 && value is .Some(_) { 2 } else { 0 }
+}
+
+priv fn asked_in(name: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    try { std.sys.Fs.read_text("$home/$name.json")? } catch { _ => "" }
+}
+
+pub fn read_texts() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let answers: Vec<Answer> = []
+    let all = try { std.json.decode<Vec<Asked>>(asked_in("texts"))? } catch { _ => [] }
+    for one in move all {
+        let Asked { text, body, to, from } = move one
+        let writer: messages.Writer = match to { .Some(to) => .User { to }, .None => .Other { from } }
+        answers.push(match messages.read(text, body, writer) {
+            .Text { text } => Answer { status: "text", text: .Some(text) }
+            .Code => Answer { status: "code", text: .None }
+            .Unreadable => Answer { status: "unreadable", text: .None }
+        })
+    }
+    say(std.json.encode(answers))
+}
+
+pub fn said(result: Result<str, messages.Failed>) -> str {
+    match result {
+        .Ok(text) => text.clone()
+        .Err(.Denied) => "denied"
+        .Err(.SchemaChanged { detail }) => detail.clone()
+        .Err(.Broken { detail }) => detail.clone()
+    }
+}
+
+priv fn run_once(database: messages.Database, statement: str) -> str needs { messages.Sqlite, service.Mac } fails { messages.Failed } {
+    let rows = database.run(statement, [])?
+    defer rows.end()
+    let _ = rows.next()?
+    "went through"
+}
+
+priv fn refusals(database: messages.Database, statements: Vec<str>) -> Vec<str> needs { messages.Sqlite, service.Mac } {
+    let found: Vec<str> = []
+    for statement in statements { found.push(said(try run_once(database, statement))) }
+    found
+}
+
+pub fn refuse_writes() -> str needs { messages.Sqlite, service.Mac, std.sys.Fs, std.sys.Env } fails { messages.Failed } {
+    let Statements { writes, others } = try { std.json.decode<Statements>(asked_in("statements"))? } catch { _ => Statements { writes: [], others: [] } }
+    let database = messages.opened("${std.sys.Env.var("HOME") ?? ""}/chat.db")?
+    defer database.close()
+    let by_authorizer = refusals(database, writes)
+    for one in refusals(database, others) { by_authorizer.push(one.clone()) }
+    let _ = messages.Sqlite.authorize(database.raw, .None, .None)
+    let _ = refusals(database, ["PRAGMA query_only = 0"])
+    std.json.encode(Refusals { by_authorizer, by_opening: refusals(database, writes) })
+}
+
+pub fn ignore_settings() -> str needs { Planted, messages.Sqlite, service.Mac, std.sys.Env } fails { messages.Failed } {
+    let database = messages.Database.open("${std.sys.Env.var("HOME") ?? ""}/chat.db")?
+    defer database.close()
+    let _ = messages.Sqlite.authorize(database.raw, .Some(Planted.ignoring_settings()), .None)
+    messages.limit(database)?
+    "nothing failed"
+}

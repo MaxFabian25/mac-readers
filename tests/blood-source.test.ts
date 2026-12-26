@@ -4,7 +4,7 @@
 // it. The compiler refuses a call to macOS that a package.blood does not name.
 //
 // scripts/check-binaries.ts checks the finished programs for the same, and
-// messages-source.test.ts the engine of the Messages reader.
+// messages-store.test.ts lists what the Messages reader asks of SQLite.
 import { expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { READERS } from "../src/readers.ts";
@@ -65,6 +65,7 @@ const manifest = (name: string) => {
       ([, one = ""]) => one,
     ),
     frameworks: list("frameworks"),
+    libraries: list("libs"),
     sources: list("c_sources"),
     calls: list("symbols").sort(),
     keys: [...source.matchAll(/(\w+): /g)].map(([, key = ""]) => key),
@@ -115,12 +116,15 @@ const SERVICE = `
   connect fcntl getenv geteuid listen lstat memcpy mkdir poll read realpath
   sandbox_free_error sandbox_init setsockopt socket strerror strlcpy unlink write
 `;
-/** The gate holds Full Disk Access. The one file it opens is /dev/null. */
+/** It holds Full Disk Access, and opens its one file through SQLite. `access` says
+ * whether that exists, `setenv` changes its own settings, and the function of its
+ * own is what lets SQLite only read. */
 const MESSAGES = `
-  _NSGetExecutablePath _exit amfi_launch_constraint_set_spawnattr chdir close
-  csops dup2 fcntl fork kill open pipe posix_spawn
-  posix_spawn_file_actions_adddup2 posix_spawn_file_actions_init
-  posix_spawnattr_init posix_spawnattr_setflags read waitpid write
+  _NSGetEnviron access mac_readers_only_reading memcpy setenv
+  sqlite3_bind_int64 sqlite3_busy_timeout sqlite3_close sqlite3_column_blob
+  sqlite3_column_bytes sqlite3_column_int64 sqlite3_column_type sqlite3_errmsg
+  sqlite3_errstr sqlite3_extended_errcode sqlite3_finalize sqlite3_open_v2
+  sqlite3_prepare_v2 sqlite3_set_authorizer sqlite3_step
 `;
 const listed = (names: string) => names.trim().split(/\s+/).sort();
 
@@ -140,6 +144,9 @@ test("each part makes only the listed calls to macOS and Apple", () => {
     expect(found.caps, name).toBe("");
     expect(found.dependencies, name).toEqual([...dependencies]);
     expect(found.frameworks, name).toEqual([...frameworks]);
+    expect(found.libraries, name).toEqual(
+      name === "messages" ? ["sqlite3"] : [],
+    );
     expect(found.sources, name).toEqual(
       name === "apple" || name === "service" ? [] : ["info.c"],
     );
@@ -157,6 +164,7 @@ test("each part makes only the listed calls to macOS and Apple", () => {
           "macos",
           "c_sources",
           "frameworks",
+          "libs",
         ],
         name,
       ).toContain(key);
@@ -172,9 +180,19 @@ test("each part makes only the listed calls to macOS and Apple", () => {
 test("no file leaves the checks of the compiler", () => {
   expect(
     where(
-      /\bstd\.(?:Unsafe|sys|perf|hot)\b|\bLibc\b|@(?:intrinsic|export|c_fn|c_symbol|overflow|interior_mut)\b|from_raw|unchecked/,
+      /\bstd\.(?:Unsafe|sys|perf|hot)\b|\bLibc\b|@(?:intrinsic|export|overflow|interior_mut)\b|from_raw|unchecked/,
     ),
   ).toEqual([]);
+  // SQLite calls one function of ours.
+  const given = [...files].flatMap(([path, source]) =>
+    [...source.matchAll(/@c_(?:fn|symbol)\b[^)]*\)/g)].map(
+      ([line]) => `${path} ${line}`,
+    ),
+  );
+  expect(given).toEqual([
+    'messages/sqlite.blood @c_symbol("mac_readers_only_reading")',
+    'messages/sqlite.blood @c_fn("mac_readers_only_reading")',
+  ]);
   expect(
     [...files.values()].filter((source) => source.includes('"@indirect"')),
   ).toEqual([]);
@@ -195,16 +213,15 @@ test("no line writes a listed call in another way", () => {
   expect(where(/\bInside(?! \{ )\s*\{/)).toEqual([]);
 });
 
-// Only the files of Apple's frameworks reach the data, `start` is the one way to
-// a socket and enters the sandbox, and the gate hands its socket to an engine
-// that is in the sandbox.
+// Only the files of Apple's frameworks and of SQLite reach the data, and the two
+// functions in start.blood are the one way to a socket and enter the sandbox.
 test("only the listed files name calls, listen or enter the sandbox", () => {
   expect(where(/\bextern\b/)).toEqual([
     "apple/answer.blood",
     "apple/foundation.blood",
     "calendar/eventkit.blood",
     "contacts/contacts_kit.blood",
-    "messages/engine.blood",
+    "messages/sqlite.blood",
     "reminders/eventkit.blood",
     "service/log.blood",
     "service/sandbox.blood",
@@ -212,14 +229,9 @@ test("only the listed files name calls, listen or enter the sandbox", () => {
     "service/socket.blood",
   ]);
   expect(where(/(?<!Sockets\.|fn )\blisten\(/)).toEqual([
-    "messages/main.blood",
     "service/start.blood",
   ]);
-  expect(where(/(?<!fn )\benter\(/)).toEqual([
-    "messages/engine.blood",
-    "messages/main.blood",
-    "service/start.blood",
-  ]);
+  expect(where(/(?<!fn )\benter\(/)).toEqual(["service/start.blood"]);
   expect(where(/\bInside \{ (?!priv)/)).toEqual(["service/start.blood"]);
   expect(where(/\bpub struct Inside \{ priv listener: i32 \}/)).toEqual([
     "service/start.blood",
@@ -237,22 +249,21 @@ test("only the listed files name calls, listen or enter the sandbox", () => {
   }
 });
 
-// The gate could open any of the user's files, so it opens nothing by a name that
-// it was given, and no reader opens a network port.
+// The Messages reader could open any of the user's files, so SQLite alone opens
+// one, and only to read. No reader opens a network port.
 test("the calls that could open more name what they open", () => {
   const calls = [...files].flatMap(([path, source]) =>
     [
       ...source.matchAll(
-        /(?:= "(?:open|read|socket)"|\b(?:Launch|Clients|Sockets)\.(?:open|read|socket)\(.*?\))/gs,
+        /(?:= "(?:open|read|socket)"|\b(?:Sqlite|Database|Clients|Sockets)\.(?:open|read|socket)\(.*?\))/gs,
       ),
     ].map(([call]) => `${path} ${call}`),
   );
   expect(calls.sort()).toEqual(
     [
-      'messages/engine.blood = "open"',
-      'messages/engine.blood = "read"',
-      'messages/engine.blood Launch.open(c"/dev/null", 1, 0)',
-      "messages/engine.blood Launch.read(failed, mut error, 1)",
+      "messages/sqlite.blood Database.open(path: str)",
+      "messages/sqlite.blood Sqlite.open(at, mut raw, READ_ONLY, .None)",
+      "messages/store.blood Database.open(path)",
       'service/serve.blood = "read"',
       "service/serve.blood Clients.read(client.fd, mut part, 16384)",
       'service/socket.blood = "socket"',
@@ -270,9 +281,6 @@ test("only the listed calls write", () => {
   );
   expect(calls.sort()).toEqual(
     [
-      'messages/engine.blood = "write"',
-      "messages/engine.blood Launch.write(failure, [error.to_u8()",
-      "messages/main.blood Launch.write(engine.input, database, database.len()",
       'service/log.blood = "write"',
       "service/log.blood LogFile.write(2, whole, whole.len()",
       'service/serve.blood = "write"',
@@ -295,16 +303,14 @@ test("the log lines are the listed ones", () => {
       'calendar/main.blood READER, "will not start: $reason"',
       'contacts/contacts_kit.blood "contacts", "access granted: $granted"',
       'contacts/main.blood READER, "will not start: $reason"',
-      'messages/engine.blood "messages", "will not start: $reason"',
-      'messages/main.blood "messages", "listening on $path"',
-      'messages/main.blood "messages", "the engine ended: ${run()?}"',
-      'messages/main.blood "messages", "will not start: $reason"',
+      'messages/main.blood READER, "will not start: $reason"',
       'reminders/eventkit.blood "reminders", "access granted: $granted"',
       'reminders/main.blood READER, "will not start: $reason"',
       'service/serve.blood reader, "GET $path ${reply.status}"',
       'service/serve.blood reader, "could not send the reply: ${error_text(code)}"',
       'service/serve.blood reader, "unknown request ${reply.status}"',
       'service/serve.blood reader, "unknown request 400"',
+      'service/start.blood name, "listening on $path"',
       'service/start.blood name, "listening on $path"',
     ].sort(),
   );

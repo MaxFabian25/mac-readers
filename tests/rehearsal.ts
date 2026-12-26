@@ -151,12 +151,28 @@ export const readReply = Schema.decodeUnknownSync(
   { onExcessProperty: "error" },
 );
 
-/** Starts `reader` in the temporary home. Its socket and log are as a real
- * reader's. */
-export const rehearse = (reader: string) => {
+const isBuilt = () =>
   expect(fs.existsSync(REHEARSAL), "run `bun run check rehearsal` first").toBe(
     true,
   );
+
+/** What the rehearsal prints when it does only `part` and ends. */
+export const runRehearsal = async (part: string) => {
+  isBuilt();
+  const child = Bun.spawn([REHEARSAL], {
+    env: { HOME: temporary.home, REHEARSE: part },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const said = await new Response(child.stdout).text();
+  expect(await new Response(child.stderr).text()).toBe("");
+  return said;
+};
+
+/** Starts `reader` in the temporary home. Its socket and log are as a real
+ * reader's. */
+export const rehearse = (reader: string) => {
+  isBuilt();
   temporary.home = fs.realpathSync(temporary.home);
   const { home } = temporary;
   const socket = `${pathsIn(home).run}/${reader}.sock`;

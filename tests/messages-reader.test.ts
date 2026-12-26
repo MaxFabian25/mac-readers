@@ -1,22 +1,18 @@
 // The finished, signed Messages reader, with a temporary folder as its home and
-// a made-up database in it: the gate, which macOS gives Full Disk Access, and the
-// engine that it starts. These tests ask what the two really do, and not what
-// their source says.
+// a made-up database in it. These tests ask what it really does, and not what its
+// source says.
 import { beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
+import { connect } from "node:net";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { closed, macosLets, makeHome, Protection } from "../src/protection.ts";
-import { PINNED_BUN } from "../src/install.ts";
-import { ENGINE, labelOf } from "../src/readers.ts";
 import { chatDb, DAY, ns } from "./chat-db.ts";
 import type { ChatDb } from "./chat-db.ts";
 import { test as temporary, useTemporaryHome } from "./fakes.ts";
 import {
   databaseIn,
-  ends,
-  ENGINE_PROGRAM,
   output,
   PROGRAM,
   request,
@@ -69,83 +65,8 @@ describe("the program", () => {
     expect(refused).toEqual([]);
   });
 
-  // Whoever starts a program chooses these, and Bun obeys the named settings, and
-  // files in its folder, before any code of the engine runs. The engine has the
-  // five open files that it needs, and those that it opened itself.
-  test("hands its engine no argument, setting, folder or open file of its own", async () => {
-    const settings = [
-      "BUN_BE_BUN",
-      "BUN_OPTIONS",
-      "BUN_INSPECT",
-      "BUN_INSPECT_CONNECT_TO",
-      "BUN_INSPECT_PRELOAD",
-      "BUN_JSC_configFile",
-      "BUN_JSC_dumpOptions",
-      "BUN_JSC_functionOverrides",
-      "BUN_JSC_useDollarVM",
-      "BUN_JSC_useSamplingProfiler",
-      "BUN_JSC_logGC",
-      "BUN_AOT_ORDER_OUT",
-      "BUN_AOT_VERBOSE",
-      "BUN_BYTECODE_ORDER_OUT",
-      "BUN_FFI_IMPORT",
-      "BUN_TCC_OPTIONS",
-      "BUN_TMPDIR",
-      "JSC_PROFILER_PATH",
-      "MIMALLOC_VERBOSE",
-      "NODE_CHANNEL_FD",
-      "NODE_COMPILE_CACHE",
-      "NODE_DEBUG",
-      "NODE_OPTIONS",
-      "NODE_PATH",
-      "NODE_REDIRECT_WARNINGS",
-      "NODE_V8_COVERAGE",
-      "SQLITE_AUTO_TRACE",
-      "SQLITE_ENABLE_LOGGING",
-      "SQLITE_SQLLOG_DIR",
-      "MallocStackLogging",
-      "OS_ACTIVITY_DT_MODE",
-      "MADE_UP",
-    ];
-    // The shell opens the file under a number that no program expects.
-    await using reader = startReader({
-      env: Object.fromEntries(settings.map((name) => [name, "made-up"])),
-      command: [
-        "/bin/sh",
-        "-c",
-        'exec "$0" made-up 9<"$1"',
-        PROGRAM,
-        file.path,
-      ],
-    });
-    expect(await reader.starts()).toBe(true);
-    await reader.get("/v1/health");
-    const engine = String(await reader.engine());
-    expect(
-      await output("/bin/ps", "-Eww", "-o", "command=", "-p", engine),
-    ).toBe(ENGINE);
-    const files = (pid: string) =>
-      output("/usr/sbin/lsof", "-nP", "-a", "-p", pid, "-d", "cwd,0-99", "-Fn");
-    expect(await files(String(reader.child.pid))).toContain(file.path);
-    const names = (await files(engine)).match(/(?<=^n)\/.*$/gm);
-    const home = fs.realpathSync(temporary.home);
-    expect([...new Set(names)]).toEqual([
-      "/",
-      "/dev/null",
-      `${home}/.mac-readers/run/messages.sock`,
-      `${home}/log`,
-    ]);
-    // It leaves nothing else in the home.
-    expect(fs.readdirSync(home).sort()).toEqual([
-      ".mac-readers",
-      "Library",
-      "log",
-      "output",
-    ]);
-  }, 20_000);
-
   test("does not start when macOS refuses its sandbox", async () => {
-    // macOS refuses the engine's rules when the process already has others.
+    // macOS refuses its rules when the process already has others.
     await using reader = startReader({
       command: [
         "/usr/bin/sandbox-exec",
@@ -155,98 +76,29 @@ describe("the program", () => {
       ],
     });
     expect(await reader.starts()).toBe(false);
-    // macOS writes a line of its own first.
     expect(reader.log()).toMatch(
-      /^messages: will not start: macOS refused the sandbox: .*\nmessages: will not start: cannot start the engine: /m,
+      /^messages: will not start: macOS refused the sandbox: /m,
     );
     expect(reader.child.exitCode).toBe(1);
   }, 20_000);
 
-  // Otherwise an old engine would go on answering, or launchd would take a gate
-  // without an engine for a reader that runs.
-  test("ends as a whole, whichever of the two ends", async () => {
-    for (const signal of ["SIGTERM", "SIGKILL"] as const) {
-      await using reader = startReader();
-      expect(await reader.starts()).toBe(true);
-      expect((await reader.get("/v1/health")).status).toBe(200);
-      const engine = await reader.engine();
-      reader.child.kill(signal);
-      expect(await ends(engine), signal).toBe(true);
-    }
+  test("listens on its socket and nowhere else", async () => {
     await using reader = startReader();
     expect(await reader.starts()).toBe(true);
-    process.kill(await reader.engine(), "SIGKILL");
-    expect(await reader.child.exited).toBe(1);
-    expect(reader.log()).toEndWith(
-      "messages: the engine ended: signal: 9 (SIGKILL)\n",
-    );
-  }, 20_000);
-
-  test("listens on its socket and nowhere else, also when Bun is told to open its debugger", async () => {
-    await using reader = startReader();
-    expect(await reader.starts()).toBe(true);
-    const engine = await reader.engine();
-    const open = (...kind: ReadonlyArray<string>) =>
+    const open = (kind: string) =>
       output(
         "/usr/sbin/lsof",
         "-nP",
         "-a",
         "-p",
-        `${reader.child.pid},${engine}`,
-        ...kind,
+        String(reader.child.pid),
+        kind,
       );
     expect(await open("-i"), "an internet socket").toBe("");
     const sockets = (await open("-U")).split("\n");
     expect(sockets).toHaveLength(2);
     expect(sockets[1]).toEndWith("messages.sock");
-    // Bun and Node open their debugger at this signal.
-    process.kill(engine, "SIGUSR1");
-    await Bun.sleep(500);
-    expect(await open("-i"), "an internet socket").toBe("");
   }, 20_000);
-
-  // macOS ties Full Disk Access to the bytes of the gate, which hold the hash of
-  // the engine. So the same source must give the same engine again, also over an
-  // older one and in another folder.
-  test("has the same engine again when it is built again", async () => {
-    const root = `${import.meta.dir}/..`;
-    const copy = `${temporary.home}/copy`;
-    fs.cpSync(`${root}/src`, `${copy}/src`, { recursive: true });
-    fs.copyFileSync(`${root}/package.json`, `${copy}/package.json`);
-    fs.symlinkSync(`${root}/node_modules`, `${copy}/node_modules`);
-    const again = `${temporary.home}/again`;
-    for (const folder of [root, copy]) {
-      const build = Bun.spawn(
-        [
-          PINNED_BUN,
-          "run",
-          "--no-env-file",
-          `${folder}/src/build-messages.ts`,
-          again,
-        ],
-        { cwd: folder, stderr: "inherit" },
-      );
-      expect(await build.exited).toBe(0);
-      await Bun.spawn(
-        [
-          "/usr/bin/codesign",
-          "--force",
-          "--sign",
-          "-",
-          "--identifier",
-          `${labelOf("messages")}.engine`,
-          "--options",
-          "runtime",
-          again,
-        ],
-        { stderr: "ignore" },
-      ).exited;
-      expect(
-        fs.readFileSync(again).equals(fs.readFileSync(ENGINE_PROGRAM)),
-        folder,
-      ).toBe(true);
-    }
-  }, 60_000);
 });
 
 describe("its log", () => {
@@ -264,10 +116,7 @@ describe("its log", () => {
       ["GET /v1/texts/Made-up%20Person", "404"],
       ["GET /Made-up-Person?handle=x", "404"],
       ["POST /v1/texts?conversation=1", "405"],
-      // Bun knows no such method, and cannot read the last two at all.
       ["MADEUP /v1/texts", "405"],
-      ["CONNECT /v1/texts", "405"],
-      ["GET /v1/caf\u00e9", "400"],
       ["Hello from Made-up Person", "400"],
     ] as const) {
       const reply = await send(reader.socket, request(line));
@@ -283,17 +132,17 @@ describe("its log", () => {
       "messages: unknown request 404",
       "messages: unknown request 405",
       "messages: unknown request 405",
-      "messages: unknown request 405",
-      "messages: unknown request 400",
       "messages: unknown request 400",
     ]);
     expect(reader.output()).toBe("");
   }, 20_000);
 
-  // SQLite is part of macOS there, and writes to the system log by itself.
+  // SQLite is part of macOS there, and writes to the system log by itself: its
+  // errors always, and each statement when whoever starts the program says so.
   test("is its only one, also about a damaged database", async () => {
     file.damage();
-    await using reader = startReader();
+    const env = { SQLITE_AUTO_TRACE: "1", SQLITE_ENABLE_LOGGING: "1" };
+    await using reader = startReader({ env });
     expect(await reader.starts()).toBe(true);
     expect((await reader.get("/v1/conversations")).status).toBe(500);
     // Another program that reads the same file does show there.
@@ -301,10 +150,11 @@ describe("its log", () => {
     fs.writeFileSync(
       other,
       `import { Database } from "bun:sqlite";
+new Database(":memory:").query("SELECT 2").all();
 const database = new Database(process.argv[2], { readonly: true });
 try { database.query("SELECT 1 FROM chat").all(); } catch {}`,
     );
-    const control = Bun.spawn([process.execPath, other, file.path]);
+    const control = Bun.spawn([process.execPath, other, file.path], { env });
     await control.exited;
     const linesOf = (pid: number) =>
       output(
@@ -317,7 +167,7 @@ try { database.query("SELECT 1 FROM chat").all(); } catch {}`,
         "--style",
         "compact",
         "--predicate",
-        `processID == ${pid} AND subsystem CONTAINS "sqlite"`,
+        `processID == ${pid}`,
       );
     // macOS writes these lines down a moment later.
     let shown = "";
@@ -326,8 +176,9 @@ try { database.query("SELECT 1 FROM chat").all(); } catch {}`,
       shown = await linesOf(control.pid);
     }
     expect(shown).toContain("secretname");
-    expect(await linesOf(await reader.engine())).not.toMatch(
-      /sqlite|secretname/,
+    expect(shown).toContain("TraceSQL");
+    expect(await linesOf(reader.child.pid)).not.toMatch(
+      /sqlite|TraceSQL|SELECT|PRAGMA|secretname/i,
     );
   }, 60_000);
 });
@@ -404,21 +255,14 @@ describe("in its sandbox", () => {
     }
     await using reader = startReader();
     expect(await reader.starts()).toBe(true);
-    const { promise, resolve } = Promise.withResolvers<void>();
-    const stalled = await Bun.connect({
-      unix: reader.socket,
-      socket: {
-        data: (socket) => {
-          socket.pause();
-          resolve();
-        },
-      },
+    const stalled = connect(reader.socket, () => {
+      stalled.pause();
+      stalled.write(request("GET /v1/texts?conversation=1&limit=200"));
     });
-    stalled.write(request("GET /v1/texts?conversation=1&limit=200"));
-    await promise;
+    while (!reader.log().includes("/v1/texts")) await Bun.sleep(5);
     for (let left = 3; left > 0; left--) {
       expect((await reader.get("/v1/health")).status).toBe(200);
     }
-    stalled.end();
+    stalled.destroy();
   }, 20_000);
 });

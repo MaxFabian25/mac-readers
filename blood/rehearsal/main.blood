@@ -113,16 +113,18 @@ priv fn run(reader: str) needs {
 
 pub fn main() -> u8 {
     provide {
-        Events, NamedZone, Reminders, Names, Waits, Zones, apple.Foundation
+        Events, NamedZone, Reminders, Names, Waits, Zones, Planted, messages.Sqlite, apple.Foundation
         service.Clients, service.LogFile, service.Mac, service.Sockets
         objc.Runtime, objc.DarwinAutoreleasePool, objc.TryRuntime, objc.ArcRuntime, objc.DarwinArc
         std.mem.Arena, std.sys.Host
     } {
         let reader = std.sys.Env.var("REHEARSE") ?? "odd"
-        if reader == "rules" {
-            say(service.framework_rules(std.sys.Env.var("HOME") ?? ""))
-        } else {
-            try { run(reader)? } catch { service.Stop { reason } => service.log(reader, "will not start: $reason") }
+        match reader {
+            "rules" => say(service.framework_rules(std.sys.Env.var("HOME") ?? ""))
+            "texts" => read_texts()
+            "writes" => say(said(try refuse_writes()))
+            "settings" => say(said(try ignore_settings()))
+            _ => try { run(reader)? } catch { service.Stop { reason } => service.log(reader, "will not start: $reason") }
         }
         1
     }

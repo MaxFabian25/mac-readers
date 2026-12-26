@@ -42,8 +42,8 @@ priv fn Database.do(database: Database, statement: str) needs { Sqlite, service.
     while rows.next()? {}
 }
 
-/// The connection that every read uses, once it can only read and the schema is as expected.
-priv fn limited(database: Database) needs { Sqlite, service.Mac } fails { Failed } {
+/// Limits a connection to reading, and fails when that or the schema is not as expected.
+pub fn limit(database: Database) needs { Sqlite, service.Mac } fails { Failed } {
     database.do(QUERY_ONLY_ON)?
     database.do(TEMPORARY_IN_MEMORY)?
     let setting = database.run(QUERY_ONLY, [])?
@@ -60,7 +60,7 @@ priv fn limited(database: Database) needs { Sqlite, service.Mac } fails { Failed
 pub fn opened(path: str) -> Database needs { Sqlite, service.Mac } fails { Failed } {
     let database = Database.open(path)?
     errdefer database.close()
-    limited(database)?
+    limit(database)?
     database
 }
 

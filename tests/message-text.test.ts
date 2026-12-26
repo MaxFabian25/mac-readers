@@ -1,10 +1,23 @@
 // What a text in the Messages database says, and the filter for login codes, on
 // made-up texts and on archives that NSArchiver wrote on a Mac from made-up
-// strings (tests/fixtures/attributed-body/make.swift).
+// strings (tests/fixtures/attributed-body/make.swift). The Messages reader has the
+// same in Blood, and the last tests ask it everything that the others ask here.
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
-import { read } from "../src/message-text.ts";
+import { read as readHere } from "../src/message-text.ts";
 import type { Writer } from "../src/message-text.ts";
+import { test as temporary, useTemporaryHome } from "./fakes.ts";
+import { runRehearsal } from "./rehearsal.ts";
+
+useTemporaryHome();
+
+type Asked = Parameters<typeof readHere>;
+/** Everything that a test of this file has asked. */
+const asked: Array<Asked> = [];
+const read = (...question: Asked) => {
+  asked.push(question);
+  return readHere(...question);
+};
 
 const archive = (name: string): Uint8Array =>
   fs.readFileSync(`${import.meta.dir}/fixtures/attributed-body/${name}.bin`);
@@ -358,5 +371,91 @@ describe("the archive", () => {
         }
       }
     }
+  });
+});
+
+describe("the Messages reader in Blood", () => {
+  /** What the reader makes of each question. */
+  const readInBlood = async (questions: ReadonlyArray<Asked>) => {
+    fs.writeFileSync(
+      `${temporary.home}/texts.json`,
+      JSON.stringify(
+        questions.map(([text, body, writer]) => ({
+          text: text && [...text],
+          body: body && [...body],
+          to: writer.kind === "user" ? writer.to : null,
+          from: writer.kind === "user" ? null : writer.from,
+        })),
+      ),
+    );
+    return JSON.parse(await runRehearsal("texts"));
+  };
+  const readsTheSame = async (questions: ReadonlyArray<Asked>) => {
+    const answers = await readInBlood(questions);
+    expect(answers).toHaveLength(questions.length);
+    questions.forEach((question, at) => {
+      const { status, ...said } = readHere(...question);
+      const expected = { status, text: "text" in said ? said.text : null };
+      if (!Bun.deepEquals(answers[at], expected)) {
+        expect(answers[at], JSON.stringify(question)).toEqual(expected);
+      }
+    });
+  };
+
+  test("reads all of the above in the same way", async () => {
+    expect(asked.length).toBeGreaterThan(40_000);
+    // Of the tens of thousands of cuts of the longest archive, some are enough.
+    const long = (blob: Uint8Array | null) => (blob?.length ?? 0) > 1_000;
+    let left = 0;
+    await readsTheSame(
+      asked.filter(([, body]) => !long(body) || left++ % 997 === 0),
+    );
+  }, 60_000);
+
+  test("reads random texts in the same way", async () => {
+    // Always the same, so that a failure comes again.
+    let seed = 20_261_226;
+    const below = (most: number) => {
+      seed = (Math.imul(seed, 1_103_515_245) + 12_345) & 0x7fffffff;
+      return (seed >> 8) % most;
+    };
+    const parts =
+      "code|kode|Pin|PIN|MitID|verif|bekræft|BEKRÆFT|log in|https://x.invalid|482913|482-913|1430|12|3|A7K93Q|A7K|+45|.|,|-|\u2013|\u2212| |\n|\u00a0|\u2003|\ufeff|\u0085|\u0000|\ufffc|é|ß|Σ|ſ|K|🎉|x".split(
+        "|",
+      );
+    const writers: ReadonlyArray<Writer> = [
+      PERSON,
+      BANK,
+      from(null),
+      from("a@b.c@d"),
+      from("+1234567"),
+      from("+12345678"),
+      from("٣٣٣٣٣٣٣٣"),
+      { kind: "user", to: [] },
+      { kind: "user", to: ["+12025550101", "1272"] },
+      { kind: "user", to: ["+12025550101"] },
+    ];
+    const questions = Array.from({ length: 20_000 }, (): Asked => {
+      const text = Array.from(
+        { length: below(9) },
+        () => parts[below(parts.length)],
+      ).join(below(3) === 0 ? " " : "");
+      const writer = writers[below(writers.length)] ?? PERSON;
+      return [bytes(text), null, writer];
+    });
+    const found = Map.groupBy(questions, (one) => readHere(...one).status);
+    expect(found.get("code")?.length).toBeGreaterThan(2_000);
+    expect(found.get("text")?.length).toBeGreaterThan(2_000);
+    await readsTheSame(questions);
+  }, 60_000);
+
+  // JavaScript makes two characters of a small İ, so that the word `pin` is not
+  // in it, and Blood makes one. Blood hides more there.
+  test("differs in one letter, which has a small form of its own in Turkish", async () => {
+    const question: Asked = [bytes("PİN 482913 7"), null, PERSON];
+    expect(readHere(...question).status).toBe("text");
+    expect(await readInBlood([question])).toEqual([
+      { status: "code", text: null },
+    ]);
   });
 });

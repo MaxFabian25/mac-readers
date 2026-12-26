@@ -3,7 +3,6 @@
 namespace messages
 
 pub extern service Sqlite {
-    fn configure(what: i32, ...by: Option<std.ffi.Ptr<u8>>, with: Option<std.ffi.Ptr<u8>>) -> i32 = "sqlite3_config"
     fn open(address: std.ffi.CStr, mut database: Option<std.ffi.Ptr<u8>>, how: i32, system: Option<std.ffi.CStr>) -> i32 = "sqlite3_open_v2"
     fn close(database: std.ffi.Ptr<u8>) -> i32 = "sqlite3_close"
     fn wait(database: std.ffi.Ptr<u8>, milliseconds: i32) -> i32 = "sqlite3_busy_timeout"
@@ -22,6 +21,7 @@ pub extern service Sqlite {
     fn exists(path: std.ffi.CStr, how: i32) -> i32 fails { std.os.Errno } = "access"
     fn copy(@ptr mut to: [u8], from: std.ffi.Ptr<u8>, len: u64) -> std.ffi.Ptr<u8> = "memcpy"
     fn settings() -> std.ffi.Ptr<u8> = "_NSGetEnviron"
+    fn set_setting(name: std.ffi.CStr, value: std.ffi.CStr, again: i32) -> i32 = "setenv"
     fn copy_address(mut to: Option<std.ffi.Ptr<u8>>, from: std.ffi.Ptr<u8>, len: u64) -> std.ffi.Ptr<u8> = "memcpy"
     fn overwrite(to: std.ffi.Ptr<u8>, @ptr from: [u8], len: u64) -> std.ffi.Ptr<u8> = "memcpy"
     @c_symbol("mac_readers_only_reading") fn only_reading() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, i32, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>) -> i32>
@@ -47,18 +47,16 @@ pub fn only_reading(_: Option<std.ffi.Ptr<u8>>, step: i32, _: Option<std.ffi.Ptr
     if step == 20 || step == 21 || step == 31 || step == 33 { 0 } else { 1 }
 }
 
-/// Empties this program's environment. Whoever starts the reader chooses it, and Apple's SQLite
-/// writes each statement to the system log for `SQLITE_AUTO_TRACE`.
-pub fn forget_settings() needs { Sqlite } {
+/// Leaves one setting in this program's environment, for Apple's SQLite, before that starts.
+///
+/// By itself it writes its errors to the system log, in words that can hold what is in the
+/// database. Whoever starts the reader chooses the other settings, and `SQLITE_AUTO_TRACE` makes
+/// SQLite write each statement there.
+pub fn choose_settings() needs { Sqlite } fails { service.Stop } {
     let settings: Option<std.ffi.Ptr<u8>> = .None
     let _ = Sqlite.copy_address(mut settings, Sqlite.settings(), 8)
     if settings is .Some(first) { let _ = Sqlite.overwrite(first, [0u8; 8], 8) }
-}
-
-/// Stops SQLite from writing about its errors. Apple's writes to the system log otherwise, and
-/// its words can hold what is in the database. With `SQLITE_CONFIG_LOG`, before anything is open.
-pub fn keep_no_log() needs { Sqlite } fails { service.Stop } {
-    if Sqlite.configure(16, .None, .None) != 0 { fail service.Stop { reason: "SQLite would write to the system log" } }
+    if Sqlite.set_setting(c"SQLITE_ENABLE_LOGGING", c"0", 1) != 0 { fail service.Stop { reason: "SQLite would write to the system log" } }
 }
 
 @derive(Copy) pub struct Database { pub raw: std.ffi.Ptr<u8> }

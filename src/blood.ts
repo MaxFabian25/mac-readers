@@ -125,6 +125,22 @@ const fetchPackage = Effect.fnUntraced(function* (cwd: string) {
   yield* download(yield* compiler, ["pkg", "fetch"], cwd);
 });
 
+/** Takes the Messages reader and the tests' program out of the workspace at
+ * `folder`. The compiler reads every package there, also one that a program does
+ * not use, and a change in it can change the machine code of that program. */
+const leaveOutMessages = Effect.fnUntraced(function* (folder: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const workspace = `${folder}/workspace.blood`;
+  const members = yield* fs.readFileString(workspace);
+  yield* fs.writeFileString(
+    workspace,
+    members.replace(', "messages", "rehearsal"', ""),
+  );
+  for (const member of ["messages", "rehearsal"]) {
+    yield* fs.remove(`${folder}/${member}`, { recursive: true });
+  }
+});
+
 /** Builds `<name>.main` to `to`. */
 export const buildProgram = Effect.fn("buildProgram")(function* (
   name: string,
@@ -140,6 +156,9 @@ export const buildProgram = Effect.fn("buildProgram")(function* (
   }
   yield* fs.copy(`${ROOT}/blood`, copy);
   yield* fs.remove(`${copy}/.blood`, { recursive: true, force: true });
+  if (name !== "messages" && name !== "rehearsal") {
+    yield* leaveOutMessages(copy);
+  }
   yield* fetchPackage(copy);
   yield* blood(["--db", store, "build", `${name}.main`, "-o", to], copy);
 });

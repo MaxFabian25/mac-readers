@@ -1,12 +1,9 @@
-// What the compiled command and the Messages reader do when they crash. macOS
-// writes a report of its own about each crash to
-// ~/Library/Logs/DiagnosticReports, so only this file crashes anything, three
-// times. The check of the Messages reader adds one, when macOS ends an engine that
-// is not the right one.
+// What the compiled command does when it crashes. macOS writes a report of its
+// own about each crash to ~/Library/Logs/DiagnosticReports, so only this file
+// crashes anything, twice.
 import { expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { compile } from "../src/install.ts";
-import { chatDb } from "./chat-db.ts";
 import {
   fakeReader,
   messages,
@@ -14,7 +11,6 @@ import {
   test as temporary,
   useTemporaryHome,
 } from "./fakes.ts";
-import { databaseIn, startReader } from "./reader.ts";
 
 useTemporaryHome();
 
@@ -68,29 +64,4 @@ test("the command reports no crash to anyone", async () => {
   fs.writeFileSync(other, 'console.log("up"); setInterval(() => {}, 1000);');
   expect(await reportsCrash(20, other)).toBe(true);
   expect(await reportsCrash(3, undefined, "mcp")).toBe(false);
-}, 60_000);
-
-// Here the engine crashes, which is the part that is made with Bun. Its sandbox
-// lets it start no program.
-test("the Messages reader reports no crash to anyone, and writes down only that it ended", async () => {
-  const file = chatDb(databaseIn(temporary.home));
-  file.handle(1, "+12025550101");
-  file.chat(1);
-  file.add({ id: 1, chat: 1, text: "A made-up dinner" });
-  const { folder, ranWithin } = standIn();
-  await using reader = startReader({
-    env: { PATH: folder, BUN_ENABLE_CRASH_REPORTING: "1" },
-  });
-  expect(await reader.starts()).toBe(true);
-  const { body } = await reader.get("/v1/texts?conversation=1");
-  expect(body.texts?.[0]?.text).toBe("A made-up dinner");
-  process.kill(await reader.engine(), "SIGSEGV");
-  expect(await reader.child.exited).toBe(1);
-  expect(await ranWithin(3)).toBe(false);
-  expect(reader.output() + reader.log()).toBe(
-    `messages: listening on ${fs.realpathSync(temporary.home)}/.mac-readers/run/messages.sock
-messages: GET /v1/texts 200
-messages: the engine ended: signal: 11 (SIGSEGV)
-`,
-  );
 }, 60_000);
