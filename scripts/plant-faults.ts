@@ -783,6 +783,13 @@ const sign`,
     "",
     bun("messages-failure", "never puts its words in the log"),
   ),
+  plant(
+    "a reply of the Messages reader in its log, behind a comment",
+    "src/messages/answer.ts",
+    "  logged(method, url, reply);\n",
+    "  logged(method, url, reply);\n  /* Once. */ log(reply.body);\n",
+    bun("messages-source", "the log lines are the listed ones"),
+  ),
   // A failure never looks like an empty answer.
   plant(
     "a reader without permission looks empty",

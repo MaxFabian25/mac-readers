@@ -16,8 +16,12 @@ const sources = (() => {
       return;
     }
     const source = fs.readFileSync(`${SRC}/${path}`, "utf8");
-    // Without comments, which may name anything.
-    const code = source.replace(/^\s*(?:\/\/|\/?\*).*$/gm, "");
+    // Without the comments that have their lines to themselves, which may name
+    // anything. A comment beside code stays, and the first test refuses it.
+    const code = source.replace(
+      /^\s*\/\/.*$|^[ \t]*\/\*(?:(?!\*\/)[\s\S])*\*\/$/gm,
+      "",
+    );
     found.set(path, code);
     for (const [, at = ""] of code.matchAll(/(?:from|import) "(\.[^"]+)"/g)) {
       visit(new URL(at, `file:///${path}`).pathname.slice(1));
@@ -47,6 +51,12 @@ const listed = (pattern: RegExp) =>
       .filter(([, names]) => names.length > 0)
       .sort(([one], [other]) => (one < other ? -1 : 1)),
   );
+
+// It could hide code from the lists below. Quoted text and patterns with these
+// signs are refused too, because nothing here tells them apart.
+test("no comment stands beside code", () => {
+  expect(listed(/\/\*|(?<!:)\/\//g)).toEqual({});
+});
 
 test("the reader is made of these files", () => {
   expect([...sources.keys()].sort()).toEqual(
