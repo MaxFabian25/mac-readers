@@ -1,10 +1,18 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { McpProtocol, McpTest } from "effect/ai";
+import { ask, Patience } from "../src/client.ts";
 import { READERS } from "../src/readers.ts";
 import type { Reader } from "../src/readers.ts";
 import { toolsFor } from "../src/tools.ts";
-import { example, fakeReader, refuse, run, useTemporaryHome } from "./fakes.ts";
+import {
+  example,
+  fakeReader,
+  printed,
+  refuse,
+  run,
+  useTemporaryHome,
+} from "./fakes.ts";
 
 useTemporaryHome();
 
@@ -261,12 +269,35 @@ describe("a failure never looks like an empty answer", () => {
       "{}",
       "not json",
       '{"version":1,"reminders":[{"id":"1","title":"x"}]}',
+      // Raised when a field means something else than this command knows.
+      '{"version":2,"reminders":[]}',
     ]) {
       expect(await sentence("list_reminders"), body).toStartWith(
         '{"failed":"The Reminders reader answered in a form this version',
       );
     }
-    expect(asked).toHaveLength(4);
+    expect(asked).toHaveLength(5);
+  });
+
+  test("a reader that stops halfway through its reply", async () => {
+    fakeReader("reminders", {
+      "/v1/reminders": () =>
+        new Response(
+          new ReadableStream({
+            start: (reply) => {
+              reply.enqueue(Buffer.from('{"version":1,"reminders":['));
+            },
+          }),
+        ),
+    });
+    const reminders = Schema.Struct({ reminders: Schema.Unknown });
+    const { failure } = await printed(
+      ask("reminders", "/v1/reminders", {}, reminders).pipe(
+        Effect.asVoid,
+        Effect.provideService(Patience, 1),
+      ),
+    );
+    expect(failure).toContain("it gave no answer within 1 seconds");
   });
 
   test("a time that is not one, before anything is asked", async () => {

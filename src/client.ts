@@ -21,6 +21,8 @@ export const Access = Schema.Literals([
   "notDetermined",
 ]);
 
+/** Every reply says this. A reader raises it when a field changes meaning. */
+const Versioned = Schema.Struct({ version: Schema.Literal(1) });
 const Refusal = Schema.Struct({ error: Schema.String, detail: Schema.String });
 
 export class ReaderProblem extends Schema.TaggedError<
@@ -64,6 +66,8 @@ export const ask = Effect.fn("ask")(function* <A, I>(
   const response = yield* HttpClient.get(`http://localhost${path}`, {
     urlParams: params,
   }).pipe(
+    // With the body, because a reader can stop halfway through its reply.
+    Effect.tap(({ text }) => text),
     Effect.provideService(FetchHttpClient.RequestInit, options),
     Effect.timeoutOrElse({
       duration: `${seconds} seconds`,
@@ -93,14 +97,15 @@ export const ask = Effect.fn("ask")(function* <A, I>(
       }),
     ),
   );
-  if (response.status === 200) {
-    return yield* HttpClientResponse.schemaBodyJson(schema)(response).pipe(
+  const read = <B, J>(shape: Schema.Codec<B, J>) =>
+    HttpClientResponse.schemaBodyJson(shape)(response).pipe(
       Effect.mapError(() => odd),
     );
+  yield* read(Versioned);
+  if (response.status === 200) {
+    return yield* read(schema);
   }
-  const refusal = yield* HttpClientResponse.schemaBodyJson(Refusal)(
-    response,
-  ).pipe(Effect.mapError(() => odd));
+  const refusal = yield* read(Refusal);
   return yield* Match.value(refusal.error).pipe(
     Match.when("accessNotGranted", () =>
       problem(
