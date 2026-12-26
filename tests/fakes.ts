@@ -165,6 +165,26 @@ const services = Layer.mergeAll(
   TestConsole.layer,
 );
 
+/** What an agent writes to the command: its greeting, and then `calls`. */
+export const messages = (
+  ...calls: ReadonlyArray<readonly [string, Record<string, unknown>]>
+) =>
+  [
+    {
+      id: 0,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1" },
+      },
+    },
+    { method: "notifications/initialized" },
+    ...calls.map(([method, params], at) => ({ id: at + 1, method, params })),
+  ]
+    .map((message) => `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`)
+    .join("");
+
 /** Runs `effect` in the temporary home. */
 export const run = <A, E>(
   effect: Effect.Effect<A, E, Layer.Success<typeof services>>,

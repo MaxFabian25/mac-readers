@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import { Schema } from "effect";
 import { pathsIn } from "../src/readers.ts";
 import { test as temporary } from "./fakes.ts";
-import { request, send } from "./reader.ts";
+import { request, send, start } from "./reader.ts";
 
 export const REHEARSAL = `${import.meta.dir}/../target/rehearsal`;
 
@@ -160,15 +160,7 @@ export const rehearse = (reader: string) => {
   temporary.home = fs.realpathSync(temporary.home);
   const { home } = temporary;
   const socket = `${pathsIn(home).run}/${reader}.sock`;
-  const [logged, asked] = [`${home}/${reader}.log`, `${home}/${reader}.asked`];
-  fs.rmSync(logged, { force: true });
-  const child = Bun.spawn([REHEARSAL], {
-    cwd: home,
-    env: { HOME: home, REHEARSE: reader },
-    stdout: Bun.file(asked),
-    stderr: Bun.file(logged),
-  });
-  const log = () => fs.readFileSync(logged, "utf8");
+  const asked = `${home}/${reader}.asked`;
   const take = () => {
     const lines = fs.readFileSync(asked, "utf8").split("\n").slice(taken, -1);
     taken += lines.length;
@@ -176,20 +168,10 @@ export const rehearse = (reader: string) => {
   };
   let taken = 0;
   return {
-    child,
+    ...start([REHEARSAL], { REHEARSE: reader }, asked, `${home}/${reader}.log`),
     socket,
-    log,
     /** What the route asked its made-up app for since the last time. */
     asked: take,
-    starts: async () => {
-      while (child.exitCode === null && child.signalCode === null) {
-        if (fs.existsSync(logged) && log().includes("listening on")) {
-          return true;
-        }
-        await Bun.sleep(5);
-      }
-      return false;
-    },
     /** Puts these data in the made-up apps, from the next request on. */
     hold: (data: Data) => {
       fs.writeFileSync(
@@ -213,10 +195,6 @@ export const rehearse = (reader: string) => {
         `${method} ${url} HTTP/1.1\r\n${host === null ? "" : `Host: ${host}\r\n`}Connection: close\r\n\r\n`,
       );
       return Number(reply.slice(9, 12));
-    },
-    [Symbol.asyncDispose]: async () => {
-      child.kill("SIGKILL");
-      await child.exited;
     },
   };
 };

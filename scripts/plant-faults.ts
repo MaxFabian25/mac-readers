@@ -86,6 +86,8 @@ const SANDBOX =
   "(a running reader reaches Apple's services|the rules refuse real attempts too)";
 /** What the installer asks before it puts a Messages reader in place. */
 const PROBE = "holds every protection that the installer asks for";
+const HANDS =
+  "hands its engine no argument, setting, folder or open file of its own";
 const GATE = "blood/messages/engine.blood";
 /** The name alone adds no call, and the call alone does not build. */
 const SAVE = {
@@ -331,7 +333,13 @@ const PLANTS: ReadonlyArray<Plant> = [
       "gets the files that the reader was started with",
       "FLAGS: i16 = 0x4040",
       "FLAGS: i16 = 0x0040",
-      "hands its engine no argument, setting or open file of its own",
+      HANDS,
+    ],
+    [
+      "stays in the folder that the reader was started in",
+      'Launch.go_to(c"/")?',
+      'Launch.go_to(c".")?',
+      HANDS,
     ],
     [
       "goes on when macOS refuses its sandbox",
@@ -341,6 +349,24 @@ const PLANTS: ReadonlyArray<Plant> = [
     ],
   ].map(([what = "", from = "", to = "", name = ""]) =>
     plant(`the engine ${what}`, GATE, from, to, finished(name)),
+  ),
+  plant(
+    "the engine gets a setting of whoever starts the reader",
+    GATE,
+    "    let settings: [u64; 1] = [0]\n",
+    `    let settings: [u64; 2] = [0, 0]
+    if service.Mac.setting(c"NODE_OPTIONS") is .Some(setting) {
+        let words: [u8; 1024] = [0; 1024]
+        let _ = service.Mac.copy_text(mut words, setting, 1024)
+        settings[0] = service.c_text("NODE_OPTIONS=\${service.text_before_zero(words)}")?.as_ptr()
+    }
+`,
+    finished(HANDS),
+    {
+      file: GATE,
+      from: "socket: i32) -> i32 needs { Launch, std.mem.Arena }",
+      to: "socket: i32) -> i32 needs { Launch, service.Mac, std.mem.Arena }",
+    },
   ),
   plant(
     "the engine goes on without its gate",

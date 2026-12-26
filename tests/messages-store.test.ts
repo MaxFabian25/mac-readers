@@ -119,9 +119,7 @@ describe("the statements", () => {
     // The words of a request reach SQLite only as values.
     expect(store).toContain("SETTINGS.forEach((setting)");
     expect(store).toContain("READS.forEach((statement)");
-    const passed = store.match(
-      /\b(?:database|yield\* open\(path\)),\s*[A-Z_]+/g,
-    );
+    const passed = store.match(/\bdatabase,\s*[A-Z_]+/g);
     expect(passed?.map((call) => call.replace(/.*\s/s, "")).sort()).toEqual([
       "ATTACHMENTS",
       "CONVERSATION",
@@ -276,13 +274,7 @@ describe("the database", () => {
   // SQLite's own words can name what is in the file. The reader gives only its
   // name for the kind of error.
   test("that is damaged is described without what it holds", async () => {
-    file.writer.run("CREATE TABLE secretname (x)");
-    file.writer.close();
-    const bytes = fs.readFileSync(file.path);
-    const at = bytes.indexOf("CREATE TABLE secretname (x)");
-    expect(at).toBeGreaterThan(0);
-    bytes.write("CREATE TABLE secretname ((", at, "latin1");
-    fs.writeFileSync(file.path, bytes);
+    file.damage();
     const damaged = new Database(file.path, constants.SQLITE_OPEN_READONLY);
     expect(() => damaged.query("SELECT 1 FROM chat")).toThrow("secretname");
     damaged.close();

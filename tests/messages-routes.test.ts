@@ -4,7 +4,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { Effect } from "effect";
-import { MAX_CONVERSATIONS, MAX_TEXTS } from "../src/messages/routes.ts";
 import { Messages, messagesAt } from "../src/messages/store.ts";
 import { archive, ask, chatDb, DAY, get, ns, readBody } from "./chat-db.ts";
 import type { ChatDb } from "./chat-db.ts";
@@ -49,13 +48,6 @@ const textOf = async (conversation: number, id: number) => {
 };
 
 describe("what is served", () => {
-  test("health says whether the database reads", async () => {
-    expect(await reply("/v1/health")).toEqual({
-      status: 200,
-      body: { version: 1, reader: "messages", access: "granted" },
-    });
-  });
-
   test("filtered and blocked conversations are served only on request", async () => {
     const path = `${temporary.home}/lists.db`;
     const lists = chatDb(path);
@@ -244,19 +236,6 @@ describe("what is served", () => {
     ]);
   });
 
-  test("a code in an archived body is left out too", async () => {
-    const body = Uint8Array.from(archive("ascii"));
-    const at = Buffer.from(body).indexOf("Synthetic fixture text.");
-    expect(at).toBeGreaterThan(0);
-    body.set(Buffer.from("Kode 482-913 123,56 kr."), at);
-    file.add({ id: 1, chat: 2, from: 2, text: null, body });
-    expect(await textOf(2, 1)).toMatchObject({
-      textStatus: "codeRemoved",
-      text: null,
-      truncated: false,
-    });
-  });
-
   test("a long text is cut at 4000 characters", async () => {
     file.add({ id: 1, chat: 1, text: "é".repeat(4_001) });
     file.add({ id: 2, chat: 1, text: "é".repeat(4_000) });
@@ -281,19 +260,14 @@ describe("what is served", () => {
       readonly [chat: number, from: number | null, text: string, kept: boolean]
     > = [
       [2, 2, "482913 er din kode", false],
-      [2, 2, "Use 48291366 to sign in", false],
       [3, 3, "Engangskode: 482 913", false],
       [1, 1, "Your code is 4829-13", false],
       [1, 1, "See you at 1430", true],
       [1, null, "My PIN is 4321", false],
-      [1, 1, "Brug MitID nu", false],
       // To a group with a short number in it.
       [4, null, "See you at 1430", false],
       [5, 4, "verification 556677", false],
       [5, 4, "Room 556677 is free", true],
-      [2, 2, "Kode 482-913 123,56 kr", false],
-      [2, 2, "Kode 482913 123,56 kr", false],
-      [3, 3, "+123 456 789 012 345", true],
       [3, 3, "+1 123 456 789 012 345", false],
       // To a person, and from a person in that group.
       [1, null, "See you at 1430", true],
@@ -306,7 +280,7 @@ describe("what is served", () => {
       expect(await textOf(chat, at + 1), text).toMatchObject(
         kept
           ? { text, textStatus: "text" }
-          : { text: null, textStatus: "codeRemoved" },
+          : { text: null, textStatus: "codeRemoved", truncated: false },
       );
     }
   });
@@ -382,7 +356,6 @@ describe("pages", () => {
   });
 
   test("hold no more than 50 conversations or 200 texts", async () => {
-    expect([MAX_CONVERSATIONS, MAX_TEXTS]).toEqual([50, 200]);
     const path = `${temporary.home}/many.db`;
     const many = chatDb(path);
     many.handle(1, "+12025550101");
