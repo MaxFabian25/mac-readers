@@ -146,7 +146,7 @@ export const closed = (home: string): ReadonlyArray<Question> => {
 };
 
 /** Every service that macOS runs for this user or for all, from launchd. */
-export const everyService = Effect.gen(function* () {
+const everyService = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const lists = yield* Effect.forEach(
     ["system", `gui/${process.getuid?.()}`, `user/${process.getuid?.()}`],
@@ -173,8 +173,8 @@ export const macosLets = () => {
     },
   }).symbols;
   return (pid: number, [operation, kind = 0, name]: Question) => {
-    // C takes the name as one of a varying number of arguments. Those are in
-    // the fourth place on Intel and after the eighth on Apple silicon.
+    // C takes the name as one of a varying number of arguments, which Apple
+    // silicon looks for after the eighth place. The others only fill the gap.
     const at = name === undefined ? null : c(name);
     const answer = check(
       pid,

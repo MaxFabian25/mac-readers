@@ -113,7 +113,6 @@ const compiler = Effect.gen(function* () {
   return `${folder}/blood`;
 }).pipe(Effect.scoped);
 
-/** Runs the compiler in `cwd`. */
 export const blood = Effect.fnUntraced(function* (
   args: ReadonlyArray<string>,
   cwd: string = `${ROOT}/blood`,

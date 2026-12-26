@@ -6,7 +6,7 @@ import type { RawConversation, RawText } from "./store.ts";
 
 /** The longest text served, in characters. A longer one is cut and marked
  * `truncated`. */
-export const MAX_TEXT_CHARACTERS = 4_000;
+const MAX_TEXT_CHARACTERS = 4_000;
 
 /** Which list Messages shows a conversation in, from `chat.is_filtered`. */
 const listOf = (code: bigint | null) =>
@@ -26,7 +26,6 @@ const SERVICES = new Map([
   ["iMessageLite", "satellite"],
 ]);
 
-/** The service a text went over. */
 const serviceOf = (name: string | null) =>
   SERVICES.get(
     (name ?? "").replace(/^\p{White_Space}+|\p{White_Space}+$/gu, ""),

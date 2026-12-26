@@ -79,7 +79,7 @@ const TextRow = Schema.Struct({
 });
 
 /** An attachment's file name and type, never its contents or place on disk. */
-export interface Attachment {
+interface Attachment {
   readonly name: string | null;
   /** The MIME type, or Apple's type name when that is missing. */
   readonly type: string | null;
@@ -108,7 +108,7 @@ export interface RawText extends Omit<
 }
 
 /** One conversation's participants and a page of its texts. */
-export interface RawThread {
+interface RawThread {
   /** Whether Messages keeps the conversation out of its main list, or its
    * sender is blocked. */
   readonly filtered: boolean;

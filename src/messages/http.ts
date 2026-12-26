@@ -22,11 +22,9 @@ export const json = (status: number, value: object): Reply => ({
   ),
 });
 
-/** The reply to `GET /v1/health`. */
 export const health = (access: Access) =>
   json(200, { version: API_VERSION, reader: "messages", access });
 
-/** A refusal. */
 export const failure = (status: number, error: string, detail: string) =>
   json(status, { version: API_VERSION, error, detail });
 

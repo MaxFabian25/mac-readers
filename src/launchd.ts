@@ -1,8 +1,8 @@
-// The three things mac-readers asks of launchd, which starts the readers.
+// What mac-readers asks of launchd, which starts the readers.
 import { Context, Effect, Layer, Schedule, Schema } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-export class LaunchdFailed extends Schema.TaggedError<
+class LaunchdFailed extends Schema.TaggedError<
   LaunchdFailed,
   { readonly brand: unique symbol }
 >()("LaunchdFailed", { message: Schema.String }) {}

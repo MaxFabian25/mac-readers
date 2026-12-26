@@ -1,5 +1,5 @@
 // The tools an agent gets: only reads, one group for each reader.
-import { Effect, Layer, Schema } from "effect";
+import { Array, Effect, Layer, Schema } from "effect";
 import { McpServer, Tool, Toolkit } from "effect/ai";
 import { asker, ReaderProblem } from "./client.ts";
 import type { Ask } from "./client.ts";
@@ -105,12 +105,12 @@ const conversation = {
   blocked: Schema.Boolean,
   groupName: Schema.NullOr(Schema.String),
   service: Service,
-  lastTextAt: Schema.NullOr(Schema.String),
+  lastTextAt: Schema.String,
   unreadCount: Schema.Int,
 };
 const text = {
   id: Schema.Int,
-  sentAt: Schema.NullOr(Schema.String),
+  sentAt: Schema.String,
   fromMe: Schema.Boolean,
   sender: Schema.NullOr(Schema.String),
   service: Service,
@@ -204,8 +204,6 @@ const readConversation = read("read_conversation", "Read a conversation", {
   },
 });
 
-const localOrNull = (at: string | null) => (at === null ? null : local(at));
-
 /** The shapes the Contacts reader accepts. One other handle would make it
  * refuse the whole request. */
 const LOOKUP =
@@ -216,7 +214,7 @@ const askNames = (ask: Ask) => (handles: ReadonlyArray<string>) =>
     "contacts",
     "/v1/names",
     handles.map((handle) => ["handle", handle] as const),
-    Schema.Struct({ names: Schema.Array(Name) }),
+    findContactNames.successSchema,
   );
 
 /** Names for addresses from Messages. Texts are worth reading without names,
@@ -233,11 +231,9 @@ const namesFor = Effect.fnUntraced(function* (
     };
   }
   const wanted = [...new Set(handles)].filter((handle) => LOOKUP.test(handle));
-  const batches = Array.from(
-    { length: Math.ceil(wanted.length / 50) },
-    (_, at) => wanted.slice(at * 50, at * 50 + 50),
-  );
-  return yield* Effect.forEach(batches, askNames(ask), { concurrency: 1 }).pipe(
+  return yield* Effect.forEach(Array.chunksOf(wanted, 50), askNames(ask), {
+    concurrency: 1,
+  }).pipe(
     Effect.map((replies) => {
       const names = new Map(
         replies.flatMap(({ names }) =>
@@ -282,22 +278,13 @@ const calendar = McpServer.toolkit(calendarTools).pipe(
     calendarTools.toLayer(
       Effect.map(asker, (ask) => ({
         list_calendars: () =>
-          ask(
-            "calendar",
-            "/v1/calendars",
-            {},
-            Schema.Struct({ calendars: Schema.Array(Calendar) }),
-          ),
+          ask("calendar", "/v1/calendars", {}, listCalendars.successSchema),
         read_events: Effect.fnUntraced(function* ({ from, to }) {
           const reply = yield* ask(
             "calendar",
             "/v1/events",
             yield* instants({ from, to }),
-            Schema.Struct({
-              from: Schema.String,
-              to: Schema.String,
-              events: Schema.Array(Event),
-            }),
+            readEvents.successSchema,
           );
           return {
             from: local(reply.from),
@@ -323,12 +310,12 @@ const reminders = McpServer.toolkit(reminderTools).pipe(
             "reminders",
             "/v1/reminders",
             yield* instants(window),
-            Schema.Struct({ reminders: Schema.Array(Reminder) }),
+            listReminders.successSchema,
           );
           return {
             reminders: reply.reminders.map((reminder) => ({
               ...reminder,
-              due: localOrNull(reminder.due),
+              due: reminder.due === null ? null : local(reminder.due),
             })),
           };
         }),
@@ -383,7 +370,7 @@ const messages = (readers: ReadonlySet<Reader>) =>
             return {
               conversations: reply.conversations.map((found) => ({
                 ...found,
-                lastTextAt: localOrNull(found.lastTextAt),
+                lastTextAt: local(found.lastTextAt),
                 participants: found.participants.map((handle) => ({
                   handle,
                   name: nameOf(handle),
@@ -423,7 +410,7 @@ const messages = (readers: ReadonlySet<Reader>) =>
               conversation: reply.conversation,
               texts: reply.texts.map((found) => ({
                 ...found,
-                sentAt: localOrNull(found.sentAt),
+                sentAt: local(found.sentAt),
                 senderName: found.sender === null ? null : nameOf(found.sender),
               })),
               contactNames,

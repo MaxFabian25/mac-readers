@@ -62,7 +62,7 @@ interface Expected {
   readonly entitlements: ReadonlyArray<string>;
   /** Every Objective-C method that takes an argument. A method without one
    * cannot name anything to save or remove. */
-  readonly calls: ReadonlyArray<string>;
+  readonly calls?: ReadonlyArray<string>;
   /** Every function and class of macOS, without those in RUNTIME. */
   readonly imports?: ReadonlyArray<string>;
   /** Every other library. */
@@ -170,7 +170,6 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     frameworks: [],
     permission: [],
     entitlements: [],
-    calls: [],
     libraries: ["libSystem.B", "libc++.1", "libicucore.A", "libresolv.9"],
   },
 };
@@ -230,7 +229,7 @@ const program = Effect.gen(function* () {
       found(strings, /<key>(\w+UsageDescription)<\/key>/g),
       permission,
     );
-    if (imports !== undefined) {
+    if (calls !== undefined && imports !== undefined) {
       compare("calls", found(strings, /^([a-zA-Z]\w*:(?:\w+:)*)$/gm), calls);
       const code = spelled(yield* print("/usr/bin/otool", "-tv", binary));
       const settings = `${strings}\n${code.replaceAll("BLOOD_", "\nBLOOD_")}`;

@@ -7,7 +7,7 @@ import { READERS } from "../src/readers.ts";
 import { affected } from "./affected.ts";
 
 const CHECKS: Readonly<Record<string, string>> = {
-  // Blood 0.0.22 has no formatter yet.
+  // Blood has no formatter yet.
   "blood-lint": `bun --no-env-file src/blood.ts lint apple service ${READERS.join(" ")}`,
   "blood-test": "bun --no-env-file src/blood.ts test rehearsal",
   // The tests start both, the readers' parts on made-up data and the readers.
@@ -20,11 +20,10 @@ const CHECKS: Readonly<Record<string, string>> = {
   test: "bun --no-env-file test tests",
   audit: "bun audit --audit-level=high",
 };
-/** Takes minutes, so it runs only when named or when a pull request needs it. */
-const FAULTS = "bun --no-env-file scripts/plant-faults.ts";
 const commands: Readonly<Record<string, string>> = {
   ...CHECKS,
-  faults: FAULTS,
+  // Takes minutes, so it runs only when named or when a pull request needs it.
+  faults: "bun --no-env-file scripts/plant-faults.ts",
 };
 
 class ChecksFailed extends Schema.TaggedError<
