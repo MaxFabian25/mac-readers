@@ -264,7 +264,7 @@ priv fn format_conversations(move found: Conversations, book: Book) -> str needs
         for handle in move participants { let name = book.name(handle); named.push(Name { handle, name }) }
         conversations.push(Conversation { id, is_group, list, blocked, group_name, participants: named, service, last_text_at: local(last_text_at), unread_count })
     }
-    std.json.encode(NamedConversations { conversations, contact_names: book.note.clone(), next: found.next })
+    std.json.encode(NamedConversations { conversations, texts_without_date: found.texts_without_date, contact_names: book.note.clone(), next: found.next })
 }
 
 priv fn format_texts(move found: Texts, book: Book) -> str needs { System } {
@@ -274,5 +274,5 @@ priv fn format_texts(move found: Texts, book: Book) -> str needs { System } {
         one.sent_at = local(one.sent_at)
         texts.push(NamedText { text: one, sender_name })
     }
-    std.json.encode(NamedTexts { conversation: found.conversation, texts, contact_names: book.note.clone(), next: found.next })
+    std.json.encode(NamedTexts { conversation: found.conversation, texts, texts_without_date: found.texts_without_date, contact_names: book.note.clone(), next: found.next })
 }

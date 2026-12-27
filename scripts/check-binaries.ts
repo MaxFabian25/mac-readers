@@ -19,27 +19,41 @@ const PLAIN = [
 
 const list = (names: string) => names.trim().split(/\s+/);
 
-/** What Blood's own part of every program uses: memory, threads, and a line about
- * a mistake. */
+/** What Blood's own part of every program uses: memory, threads, a line about a
+ * mistake, and `open`, `pipe` and `dup2`, which OPENS explains. */
 const RUNTIME = list(`
   _Block_release _NSConcreteStackBlock _NSGetEnviron _Unwind_Resume
-  __objc_personality_v0 __ulock_wait __ulock_wake _exit _tlv_bootstrap atexit
-  bzero calloc dlerror dlsym dprintf fflush free getpagesize getpid getppid
-  issetugid madvise malloc memchr memcmp memmove memset mmap mprotect munmap
+  __objc_personality_v0 _exit _tlv_atexit _tlv_bootstrap atexit bzero calloc
+  dlerror dlsym dprintf dup2 fflush free getpagesize getpid getppid issetugid
+  madvise malloc memchr memcmp memmove memset mmap mprotect munmap nanosleep
   objc_autoreleasePoolPop objc_autoreleasePoolPush objc_begin_catch
-  objc_end_catch objc_msgSend posix_memalign pthread_atfork
-  pthread_is_threaded_np pthread_key_create pthread_self pthread_setspecific
-  raise realloc sched_yield sigaction sigaltstack sigprocmask strlen sysctl
+  objc_end_catch objc_msgSend open os_sync_wait_on_address
+  os_sync_wake_by_address_all pipe posix_memalign pthread_atfork
+  pthread_is_threaded_np pthread_key_create pthread_main_np pthread_self
+  pthread_setspecific raise realloc sched_yield sigaction sigaltstack
+  sigprocmask strlen sysctl
 `);
+
+/** Blood opens /dev/null in the place of an input or output that whoever starts
+ * the program has closed. It does so before any code of ours runs, and calls
+ * `open` in two places. A third one would be a file that a program opens. */
+const OPENS = 2;
+
+/** With this, Blood puts a terminal back as it was. It does nothing in a program
+ * that never changed one, and none of these does. */
+const TERMINAL = `
+  cfgetispeed cfgetospeed clock_gettime kill os_sync_wake_by_address_any
+  pthread_sigmask select sigpending sigwait tcflush tcgetattr tcsetattr
+`;
 
 /** The settings that Blood's own part obeys, whoever starts the program. They
  * change how it checks its memory, how many threads it may have, and what it
  * counts or prints about itself. None loads code or opens a file. */
 const SETTINGS = list(`
-  BLOOD_BACKTRACE BLOOD_PROFILE_ALLOC_SITES BLOOD_PROFILE_HEAP_LIVE
-  BLOOD_PROFILE_STATS_FD BLOOD_PROFILE_STATS_PPID BLOOD_RT_GUARD
-  BLOOD_RT_GUARD_QUARANTINE BLOOD_RT_GUARD_UNDERFLOW BLOOD_RT_LOCKDEP
-  BLOOD_RT_NOCACHE BLOOD_RT_SCRUB BLOOD_THREADS
+  BLOOD_BACKTRACE BLOOD_PROFILE_ALLOC_SAMPLE_BYTES BLOOD_PROFILE_ALLOC_SITES
+  BLOOD_PROFILE_HEAP_LIVE BLOOD_PROFILE_STATS_FD BLOOD_PROFILE_STATS_PPID
+  BLOOD_RT_GUARD BLOOD_RT_GUARD_QUARANTINE BLOOD_RT_GUARD_UNDERFLOW
+  BLOOD_RT_LOCKDEP BLOOD_RT_NOCACHE BLOOD_RT_SCRUB BLOOD_THREADS
 `);
 
 /** The private socket, the sandbox and the log, which every reader has. */
@@ -150,11 +164,12 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     frameworks: [],
     permission: [],
     entitlements: [],
-    // No call but the start of the address that SQLite gets.
-    calls: ["backtrace:", "file:"],
+    // No calls: two words that Blood prints about itself, and the start of the
+    // address that SQLite gets.
+    calls: ["backtrace:", "expr:", "file:"],
     // It opens its file through SQLite alone. `access` says whether that exists,
     // and `setenv` changes its own settings.
-    imports: list(`${SHARED}
+    imports: list(`${SHARED} ${TERMINAL}
       accept access clock_gettime_nsec_np poll setenv setsockopt
       sqlite3_bind_int64 sqlite3_busy_timeout sqlite3_close sqlite3_column_blob
       sqlite3_column_bytes sqlite3_column_int64 sqlite3_column_type
@@ -164,14 +179,14 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     libraries: ["libSystem.B", "libsqlite3"],
   },
   // The server, which an agent starts. It can open a socket to a reader and
-  // start the program beside it, and has no call that opens a file.
+  // start the program beside it, and opens no file of its own.
   "mac-readers": {
     identifier: "dev.maximilianfabian.mac-readers",
     frameworks: [],
     permission: [],
     entitlements: [],
-    calls: ["backtrace:"],
-    imports: list(`
+    calls: ["backtrace:", "expr:"],
+    imports: list(`${TERMINAL}
       _NSGetArgc _NSGetArgv _NSGetExecutablePath __error access
       clock_gettime_nsec_np close connect execv fcntl getenv localtime_r memcpy
       poll read realpath setsockopt socket strlcpy write
@@ -232,7 +247,12 @@ const program = Effect.gen(function* () {
       permission,
     );
     compare("calls", found(strings, /^([a-zA-Z]\w*:(?:\w+:)*)$/gm), calls);
-    const code = spelled(yield* print("/usr/bin/otool", "-tv", binary));
+    const machine = yield* print("/usr/bin/otool", "-tV", binary);
+    const opens = machine.match(/ stub for: _open$/gm)?.length ?? 0;
+    if (opens !== OPENS) {
+      wrong.push(`${name}: opens: ${opens} calls and not ${OPENS}`);
+    }
+    const code = spelled(machine);
     const settings = `${strings}\n${code.replaceAll("BLOOD_", "\nBLOOD_")}`;
     compare("settings", found(settings, /^(BLOOD_\w+)/gm), SETTINGS);
     compare(

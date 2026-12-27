@@ -9,11 +9,9 @@ priv const SECOND: i64 = 1_000_000_000
 priv fn is_digit(text: str, at: u64) -> bool { at < text.len() && std.text.is_ascii_digit(text.byte(at)) }
 
 /// The query value `text`, an RFC 3339 timestamp with an offset, in nanoseconds since 2001, or 0
-/// for an earlier time. A leap second counts as the last nanosecond before it.
+/// for an earlier time.
 pub fn since_of(text: str) -> Option<i64> {
     if text.len() < 20 || !std.text.is_ascii(text) { return .None }
-    let is_leap = text[17..19] == "60"
-    let second: str = if is_leap { "59" } else { text[17..19] }
     let end: u64 = 19
     let nano: i64 = 0
     if text.byte(19) == '.' {
@@ -27,14 +25,9 @@ pub fn since_of(text: str) -> Option<i64> {
         if end == 20 { return .None }
     }
     let day: str = text[0..10]
-    let minute: str = text[11..17]
+    let clock: str = text[11..19]
     let offset: str = text[end..text.len()]
-    let instant = service.Instant.parse("${day}T$minute$second$offset")?
-    if is_leap {
-        nano = SECOND - 1
-        // Leap seconds end a month.
-        if !(instant.moved(1)?).iso().ends_with("-01T00:00:00.000Z") { return .None }
-    }
+    let instant = service.Instant.parse("${day}T$clock$offset")?
     let seconds = instant.unix().to_i64() - EPOCH
     if seconds < 0 { .Some(0) } else if seconds >= std.i64.MAX / SECOND { .Some(std.i64.MAX) } else { .Some(seconds * SECOND + nano) }
 }

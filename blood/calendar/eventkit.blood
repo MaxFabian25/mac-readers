@@ -102,7 +102,7 @@ priv fn read_event(event: objc.Id<EventRef>) -> RawEvent needs { EventKit, apple
         end_unix: apple.unix_of(move EventKit.end(event))?
         all_day: EventKit.all_day(event)
         time_zone
-        status: if status == 1 { .Confirmed } else if status == 2 { .Tentative } else if status == 3 { .Cancelled } else { .Unset }
+        status: if status == 2 { .Tentative } else if status == 3 { .Cancelled } else { .Confirmed }
         free: EventKit.availability(event) == 1
         location: apple.optional_text(move EventKit.location(event))?
     }

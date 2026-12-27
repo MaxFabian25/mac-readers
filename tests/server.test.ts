@@ -172,6 +172,7 @@ describe("what the tools return", () => {
     ).toMatchObject({
       contactNames: "added",
       next: null,
+      textsWithoutDate: 0,
       conversations: [
         {
           id: 4,
@@ -186,6 +187,7 @@ describe("what the tools return", () => {
     });
     expect(await call("read_conversation", { conversation: 1 })).toMatchObject({
       contactNames: "added",
+      textsWithoutDate: 3,
       texts: [
         { id: 2, fromMe: true, sender: null, senderName: null },
         {
@@ -225,6 +227,7 @@ describe("what the tools return", () => {
           unreadCount: 0,
         },
       ],
+      textsWithoutDate: 0,
       next: null,
     });
 

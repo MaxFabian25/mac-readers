@@ -269,6 +269,26 @@ const PLANTS: ReadonlyArray<Plant> = [
     '        .Contacts => [\n            Tool { name: "add_contact", title: "Add contact", description: "Add one.", input: object([], []), output: returns([]) }.json()\n',
     served(TOOLS),
   ),
+  plant(
+    "the server opens a file, in the program",
+    "blood/server/package.blood",
+    '"localtime_r", "memcpy", "poll"',
+    '"localtime_r", "memcpy", "open", "poll"',
+    {
+      commands: binaries("").commands,
+      failed: /mac-readers: opens: 3 calls and not 2/,
+    },
+    {
+      file: "blood/server/ask.blood",
+      from: "    fn now(clock: i32)",
+      to: '    fn open(path: std.ffi.CStr, how: i32) -> i32 = "open"\n    fn now(clock: i32)',
+    },
+    {
+      file: "blood/server/ask.blood",
+      from: "System.look(",
+      to: "System.open(",
+    },
+  ),
   // One permission each.
   plant(
     "Calendar asks for Contacts too, in the source",
@@ -579,6 +599,39 @@ const PLANTS: ReadonlyArray<Plant> = [
       from,
       to,
       finished(PROBE),
+    ),
+  ),
+  ...[
+    [
+      "a text without a date takes its whole conversation with it",
+      " = 0 AND m.date IS NOT NULL\n            AND NOT EXISTS (\n                SELECT 1 FROM chat_recoverable_message_join AS d\n                WHERE d.chat_id = ?1",
+      " = 0\n            AND NOT EXISTS (\n                SELECT 1 FROM chat_recoverable_message_join AS d\n                WHERE d.chat_id = ?1",
+    ],
+    [
+      "a text without a date is left out and nobody says so",
+      "WHERE m.date IS NULL AND",
+      "WHERE m.date = 'never' AND",
+    ],
+    [
+      "the count gives away a filtered conversation",
+      "(?2 OR (COALESCE",
+      "(1 OR (COALESCE",
+    ],
+    [
+      "the count gives away a blocked conversation",
+      " AND COALESCE(c.is_blackholed, 0) = 0))\n        AND NOT EXISTS",
+      "))\n        AND NOT EXISTS",
+    ],
+  ].map(([label = "", from = "", to = ""]) =>
+    plant(
+      label,
+      "blood/messages/sql.blood",
+      from,
+      to,
+      finished(
+        "texts without a date are left out and counted",
+        "messages-routes",
+      ),
     ),
   ),
   plant(
@@ -1018,8 +1071,8 @@ const PLANTS: ReadonlyArray<Plant> = [
     [
       "blocked people are listed unasked",
       "blood/messages/sql.blood",
-      " AND COALESCE(c.is_blackholed, 0) = 0))",
-      "))",
+      " AND COALESCE(c.is_blackholed, 0) = 0))\n    ORDER BY",
+      "))\n    ORDER BY",
     ],
     [
       "a filtered conversation is read by a guessed id",

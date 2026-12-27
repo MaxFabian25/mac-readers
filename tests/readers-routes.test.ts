@@ -319,7 +319,7 @@ describe("Calendar", () => {
         event({ status: "tentative", free: true, location: " \u00a0" }),
       ),
     ).toMatchObject({ status: "tentative", busy: false, location: null });
-    expect(await served(event({ status: "unset" }))).toMatchObject({
+    expect(await served(event({ status: "confirmed" }))).toMatchObject({
       status: "confirmed",
       busy: true,
       location: "Room 1",

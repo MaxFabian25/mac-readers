@@ -21,7 +21,7 @@ export const DAY = 1_796_947_200;
 interface Text {
   readonly id: number;
   readonly chat: number;
-  readonly date?: bigint;
+  readonly date?: bigint | null;
   /** The sender's row, or null for a text that the user sent. */
   readonly from?: number | null;
   readonly service?: string | null;
@@ -149,6 +149,7 @@ const Body = Schema.Struct({
   conversation: Schema.optionalKey(Schema.Finite),
   conversations: Schema.optionalKey(Schema.Array(Conversation)),
   texts: Schema.optionalKey(Schema.Array(Sent)),
+  textsWithoutDate: Schema.optionalKey(Schema.Finite),
   next: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const readBody = Schema.decodeUnknownSync(Schema.fromJsonString(Body), {

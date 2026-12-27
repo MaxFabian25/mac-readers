@@ -95,22 +95,22 @@ pub fn Reader.tools(reader: Reader) -> Vec<str> {
         .Messages => [
             Tool {
                 name: "list_conversations", title: "List conversations"
-                description: "List the conversations in Messages, the one with the newest text first, without their texts. Unknown senders, junk and blocked people are left out unless `includeFiltered` is true."
+                description: "List the conversations in Messages, the one with the newest text first, without their texts. Unknown senders, junk and blocked people are left out unless `includeFiltered` is true. `textsWithoutDate` counts texts in all these conversations that are left out, because Messages stored no date for them."
                 input: object([("since", WHEN), ("includeFiltered", YES_OR_NO), ("limit", whole_to(MOST_CONVERSATIONS)), ("cursor", CURSOR)], [])
                 output: returns([("conversations", list(returns([
                     ("id", WHOLE), ("isGroup", YES_OR_NO), ("list", one_of(["main", "unknownSenders", "junk", "other"])), ("blocked", YES_OR_NO), ("groupName", TEXT_OR_NULL)
                     ("service", sent()), ("lastTextAt", TEXT), ("unreadCount", WHOLE), ("participants", list(name()))
-                ]))), ("contactNames", contact_names()), ("next", TEXT_OR_NULL)])
+                ]))), ("textsWithoutDate", WHOLE), ("contactNames", contact_names()), ("next", TEXT_OR_NULL)])
             }.json()
             Tool {
                 name: "read_conversation", title: "Read a conversation"
-                description: "Read the texts of one conversation, newest first. `conversation` is an id from list_conversations. One with an unknown sender, junk or a blocked person is refused unless `includeFiltered` is true. A text that looks like it holds a login code comes without its text and with `textStatus` codeRemoved. Attachments come as name and type only."
+                description: "Read the texts of one conversation, newest first. `conversation` is an id from list_conversations. One with an unknown sender, junk or a blocked person is refused unless `includeFiltered` is true. A text that looks like it holds a login code comes without its text and with `textStatus` codeRemoved. Attachments come as name and type only. `textsWithoutDate` counts texts of this conversation that are left out, because Messages stored no date for them."
                 input: object([("conversation", WHOLE), ("since", WHEN), ("includeFiltered", YES_OR_NO), ("limit", whole_to(MOST_TEXTS)), ("cursor", CURSOR)], ["conversation"])
                 output: returns([("conversation", WHOLE), ("texts", list(returns([
                     ("id", WHOLE), ("sentAt", TEXT), ("fromMe", YES_OR_NO), ("sender", TEXT_OR_NULL), ("service", sent()), ("isRead", YES_NO_OR_NULL), ("text", TEXT_OR_NULL)
                     ("textStatus", one_of(["text", "codeRemoved", "unreadable"])), ("truncated", YES_OR_NO)
                     ("attachments", list(returns([("name", TEXT_OR_NULL), ("type", TEXT_OR_NULL)]))), ("senderName", TEXT_OR_NULL)
-                ]))), ("contactNames", contact_names()), ("next", TEXT_OR_NULL)])
+                ]))), ("textsWithoutDate", WHOLE), ("contactNames", contact_names()), ("next", TEXT_OR_NULL)])
             }.json()
         ]
     }
