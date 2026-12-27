@@ -928,9 +928,40 @@ const PLANTS: ReadonlyArray<Plant> = [
   plant(
     "a slow reader holds up the others",
     "blood/server/serve.blood",
+    "WORKERS: u64 = 64",
     "WORKERS: u64 = 8",
-    "WORKERS: u64 = 1",
     served("a slow reader holds up no other", "server-protocol"),
+  ),
+  plant(
+    "a message in another form than JSON-RPC 2.0 gets an answer",
+    "blood/server/serve.blood",
+    'if form != .Some("2.0") {',
+    "if false {",
+    served("what the server cannot do is an error", "server-protocol"),
+  ),
+  plant(
+    "a request without params reads fields from the envelope",
+    "blood/server/serve.blood",
+    'let params = message.get("params")',
+    'let params = Option.Some(message.get("params") ?? message)',
+    served("what the server cannot do is an error", "server-protocol"),
+  ),
+  plant(
+    "a tool without arguments ignores the ones that it gets",
+    "blood/server/tools.blood",
+    "        none_given(params)?\n",
+    "",
+    served(
+      "arguments in another form are refused before a reader is asked",
+      "server-protocol",
+    ),
+  ),
+  plant(
+    "a cut path names the program to start",
+    "blood/server/main.blood",
+    "given.len() >= 1023",
+    "false",
+    served("a path that macOS cuts starts nothing", "command"),
   ),
   plant(
     "a client that does not read holds up the others",

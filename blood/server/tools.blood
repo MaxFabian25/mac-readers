@@ -35,6 +35,12 @@ priv fn arguments<T: std.Json>(params: std.json.DocNode) -> T fails { Unread } {
     }
 }
 
+/// Refuses arguments for a tool that takes none.
+priv fn none_given(params: std.json.DocNode) fails { Unread } {
+    let .Some(given) = params.get("arguments") else { return }
+    if !given.is_object() || given.len() > 0 { fail Unread { why: "This tool takes no arguments, so `arguments` must be an empty object." } }
+}
+
 /// `number` for a query, if it is a whole one from `least` to `most`.
 priv fn whole(name: str, number: f64, least: i64, most: i64) -> str fails { Unread } {
     if std.f64.floor(number) != number || number < least.to_f64() || number > most.to_f64() { fail Unread { why: "The argument `$name` must be a whole number from $least to $most." } }
@@ -119,7 +125,10 @@ pub fn Readers.have(readers: Readers, name: str) -> bool {
 /// What the tool `name` returns for the parameters of a `tools/call`.
 pub fn Readers.call(readers: Readers, name: str, params: std.json.DocNode) -> str needs { System } fails { Unread } {
     match name {
-        "list_calendars" => std.json.encode(readers.ask<Calendars>(.Calendar, "/v1/calendars", [])?)
+        "list_calendars" => {
+            none_given(params)?
+            std.json.encode(readers.ask<Calendars>(.Calendar, "/v1/calendars", [])?)
+        }
         "read_events" => readers.read_events(params)?
         "list_reminders" => readers.list_reminders(params)?
         "find_contact_names" => readers.find_contact_names(params)?

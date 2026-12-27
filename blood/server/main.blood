@@ -41,8 +41,11 @@ priv fn words() -> Vec<str> needs { Start } {
 priv fn set_up() -> str needs { Start, service.Mac, std.mem.Arena } fails { service.Stop } {
     let path: [u8; 1024] = [0; 1024]
     let size: u32 = 1024
-    let _ = Start.own_path(mut path, mut size)
-    let own = service.real_path(service.text_before_zero(path))? ?? ""
+    let ok = Start.own_path(mut path, mut size) == 0
+    let given = service.text_before_zero(path)
+    // macOS cuts a longer path without saying so, and what is left may name another place.
+    let found: Option<str> = if !ok || given.is_empty() || given.len() >= 1023 { .None } else { service.real_path(given)? }
+    let .Some(own) = found else { return "This program cannot find its own folder. Start it by its full path." }
     let other = "$own-setup"
     try { let _ = Start.become(service.c_text(other)?, words_at())?; "" } catch {
         std.os.Errno { code } => "$other did not start (os error $code). Installing mac-readers again puts it back."

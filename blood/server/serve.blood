@@ -14,9 +14,10 @@ priv const WITH_INITIALIZE: [str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26"
 
 priv const NAMED_VERSION: str = "io.modelcontextprotocol/protocolVersion"
 
-/// How many messages the server answers at once. An agent may ask for several things together, and
-/// one slow reader must not hold up the others.
-priv const WORKERS: u64 = 8
+/// How many messages the server answers at once. A silent reader keeps each call to it waiting for a
+/// minute, and once all of these wait, nothing else gets an answer. So there are far more than an
+/// agent asks for together.
+priv const WORKERS: u64 = 64
 
 /// What came in and is not answered yet.
 priv struct Input { heard: std.bytes.Bytes, ended: bool }
@@ -73,6 +74,8 @@ priv fn Readers.answer_line(readers: Readers, line: [u8]) -> Option<str> needs {
 
 /// The reply to one message, or nothing for a notification.
 priv fn Readers.answer(readers: Readers, message: std.json.DocNode) -> Option<str> needs { System } {
+    let form: Option<str> = match message.get("jsonrpc") { .Some(node) => node.as_str(), .None => .None }
+    if form != .Some("2.0") { return .Some(failure("null", -32600, "Invalid Request")) }
     let method: Option<str> = match message.get("method") { .Some(node) => node.as_str(), .None => .None }
     let .Some(method) = method else {
         // The server asks an agent nothing, so an answer from one is not for it.
@@ -83,14 +86,17 @@ priv fn Readers.answer(readers: Readers, message: std.json.DocNode) -> Option<st
     if !id.is_str() && !id.is_number() { return .Some(failure("null", -32600, "Invalid Request")) }
     // As it came, so that a long number keeps each digit.
     let id = std.text.from_utf8_lossy(id.raw_bytes())
-    let params = message.get("params") ?? message
-    let asked: Option<str> = match params.get("_meta") { .Some(meta) => match meta.get(NAMED_VERSION) { .Some(node) => node.as_str(), .None => .None }, .None => .None }
+    let params = message.get("params")
+    let asked: Option<str> = match params {
+        .Some(params) => match params.get("_meta") { .Some(meta) => match meta.get(NAMED_VERSION) { .Some(node) => node.as_str(), .None => .None }, .None => .None }
+        .None => .None
+    }
     if asked is .Some(version) { if version != NEWEST { return .Some(unsupported(id, version)) } }
     .Some(readers.reply(id, method, params, asked is .Some(_)))
 }
 
 /// `named` says that the request names its version, so that it is one of [[NEWEST]].
-priv fn Readers.reply(readers: Readers, id: str, method: str, params: std.json.DocNode, named: bool) -> str needs { System } {
+priv fn Readers.reply(readers: Readers, id: str, method: str, params: Option<std.json.DocNode>, named: bool) -> str needs { System } {
     let server = "{\"name\":\"mac-readers\",\"version\":\"$VERSION\"}"
     let done = if named { ",\"resultType\":\"complete\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":$server}" } else { "" }
     let list = if named { "$done,\"ttlMs\":0,\"cacheScope\":\"private\"" } else { "" }
@@ -105,6 +111,7 @@ priv fn Readers.reply(readers: Readers, id: str, method: str, params: std.json.D
             result(id, "\"tools\":[${std.text.join(tools, ",")}]$list")
         }
         "tools/call" => {
+            let .Some(params) = params else { return failure(id, -32602, "`name` must be the name of a tool") }
             let name: Option<str> = match params.get("name") { .Some(node) => node.as_str(), .None => .None }
             let .Some(name) = name else { return failure(id, -32602, "`name` must be the name of a tool") }
             if !readers.have(name) { return failure(id, -32602, "Unknown tool: $name") }
@@ -118,7 +125,8 @@ priv fn Readers.reply(readers: Readers, id: str, method: str, params: std.json.D
 }
 
 /// The version for an agent that asks for one in `initialize`. It may leave when it gets another.
-priv fn agreed(params: std.json.DocNode) -> str {
+priv fn agreed(params: Option<std.json.DocNode>) -> str {
+    let .Some(params) = params else { return WITH_INITIALIZE[0].clone() }
     for version in WITH_INITIALIZE { if params.get("protocolVersion") is .Some(node) { if node.as_str() == .Some(version.clone()) { return version.clone() } } }
     WITH_INITIALIZE[0].clone()
 }

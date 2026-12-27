@@ -136,9 +136,23 @@ test("what the server cannot do is an error that says why", async () => {
       null,
       "Invalid Request",
     ],
+    ['{"id":1,"method":"ping"}', -32600, null, "Invalid Request"],
+    [
+      '{"jsonrpc":"1.0","id":1,"method":"ping"}',
+      -32600,
+      null,
+      "Invalid Request",
+    ],
+    ['{"jsonrpc":2.0,"id":1,"method":"ping"}', -32600, null, "Invalid Request"],
     [request("resources/list"), -32601, 1, "Method not found: resources/list"],
     [request('a"b'), -32601, 1, 'Method not found: a"b'],
     [request("tools/call"), -32602, 1, "`name` must be the name of a tool"],
+    [
+      '{"jsonrpc":"2.0","id":1,"method":"tools/call","name":"list_calendars"}',
+      -32602,
+      1,
+      "`name` must be the name of a tool",
+    ],
     [
       request("tools/call", { name: "send_text" }),
       -32602,
@@ -216,6 +230,45 @@ test("numbers may be written with a fraction of zero", async () => {
   ]);
 });
 
+test("arguments in another form are refused before a reader is asked", async () => {
+  const asked = [
+    fakeReader("calendar", {
+      "/v1/calendars": example("calendars"),
+      "/v1/events": example("events"),
+    }),
+    fakeReader("reminders", { "/v1/reminders": example("reminders") }),
+    fakeReader("contacts", { "/v1/names": example("names") }),
+    fakeReader("messages", {
+      "/v1/conversations": example("conversations"),
+      "/v1/texts": example("texts"),
+    }),
+  ];
+  for (const [name, given] of [
+    ["list_calendars", { extra: 1 }],
+    ...[
+      "list_calendars",
+      "read_events",
+      "list_reminders",
+      "find_contact_names",
+      "list_conversations",
+      "read_conversation",
+    ].flatMap((name) =>
+      [null, [], "", 7].map((given) => [name, given] as const),
+    ),
+  ] as const) {
+    const { result } = await ask("tools/call", { name, arguments: given });
+    expect(result, `${name} ${JSON.stringify(given)}`).toMatchObject({
+      isError: true,
+      content: [{ text: matching(/arguments/) }],
+    });
+  }
+  expect(asked).toEqual([[], [], [], []]);
+  // An app may leave them out.
+  expect(
+    (await ask("tools/call", { name: "list_calendars" })).result,
+  ).toMatchObject({ isError: false });
+});
+
 /** What the server printed for each id. */
 const byId = (out: string) =>
   new Map(
@@ -228,14 +281,18 @@ const byId = (out: string) =>
 const tool = (name: string) => ["tools/call", { name, arguments: {} }] as const;
 
 test("a slow reader holds up no other", async () => {
-  const { promise, resolve } = Promise.withResolvers<Response>();
-  fakeReader("calendar", { "/v1/calendars": () => promise });
+  const { promise, resolve } = Promise.withResolvers<void>();
+  fakeReader("calendar", {
+    "/v1/calendars": () => promise.then(() => example("calendars")()),
+  });
   fakeReader("reminders", { "/v1/reminders": example("reminders") });
   const server = startServer();
-  await server.write(messages(tool("list_calendars"), tool("list_reminders")));
+  // An agent may ask for many things at once.
+  const slow = Array.from({ length: 40 }, () => tool("list_calendars"));
+  await server.write(messages(...slow, tool("list_reminders")));
   const early = await server.until("Bring the form");
   expect(byId(early).has(1)).toBe(false);
-  resolve(example("calendars")());
+  resolve();
   await server.until("iCloud");
   expect((await server.end()).code).toBe(0);
 });

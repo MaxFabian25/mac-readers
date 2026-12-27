@@ -126,6 +126,20 @@ test("becomes the program beside it for every other command, with the same words
   }
 });
 
+test("a path that macOS cuts starts nothing", async () => {
+  fs.copyFileSync(SERVER, `${folder}/mac-readers`);
+  // Cut off, the path names the folder that the agent works in.
+  fs.writeFileSync(`${folder}-setup`, "#!/bin/sh\necho planted\n", {
+    mode: 0o755,
+  });
+  const long = `${"./".repeat(500)}mac-readers`;
+  expect(await start(["doctor"], "", long)).toMatchObject({
+    out: "",
+    err: "This program cannot find its own folder. Start it by its full path.\n",
+    code: 1,
+  });
+});
+
 test("asks the readers of this Mac also when a proxy is set", async () => {
   for (const reader of READERS) fakeHealth(reader, "granted");
   expect((await start(["doctor"])).out).toStartWith(
