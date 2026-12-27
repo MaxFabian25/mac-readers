@@ -1,0 +1,68 @@
+/// Times as a person at this Mac would write and read them.
+namespace server
+
+priv const DAY: i64 = 86_400
+
+@derive(Eq, Show, Copy)
+pub enum Side { Start, End }
+
+/// How many seconds this Mac's clocks are ahead of UTC at `unix`.
+priv fn ahead(unix: i64) -> i64 needs { System } {
+    // `struct tm` has `tm_gmtoff` at 40.
+    let parts: [u8; 56] = [0; 56]
+    if System.local([unix], mut parts) is .None { return 0 }
+    let seconds: i64 = 0
+    for i in 0i64..4 { seconds = seconds | (parts[40 + i.to_u64()].to_i64() << i * 8) }
+    if seconds > std.i32.MAX.to_i64() { seconds - 4_294_967_296 } else { seconds }
+}
+
+/// The moment at which this Mac's clocks show `shown`, a time that is written as if it were UTC.
+/// Of a time that comes twice it takes the first. One that the clocks skip moves on by what they
+/// skip.
+priv fn from_clock(shown: service.Instant) -> Option<service.Instant> needs { System } {
+    let unix = std.f64.floor(shown.unix()).to_i64()
+    let before = ahead(unix - DAY)
+    let after = ahead(unix + DAY)
+    shown.moved(if ahead(unix - before) != before && ahead(unix - after) == after { -after } else { -before })
+}
+
+/// Splits `T09:00+01:00` into the time and its offset, which is empty when there is none.
+priv fn time_and_offset(text: str) -> (str, str) {
+    let len = text.len()
+    let at = if text.ends_with("Z") { len - 1 } else if len > 6 && (text.byte(len - 6) == 43 || text.byte(len - 6) == 45) { len - 6 } else { len }
+    (text[0..at].clone(), text[at..len].clone())
+}
+
+/// The UTC timestamp that `text` means on this Mac. A date stands for its first moment as a start
+/// and for its last as an end.
+pub fn moment(text: str, side: Side) -> str needs { System } fails { Unread } {
+    match read_moment(text, side) {
+        .Some(at) => at.iso()
+        .None => fail Unread { why: "\"$text\" is not a date such as 2026-12-10 or a time such as 2026-12-10T09:00 or 2026-12-10T09:00:00+01:00." }
+    }
+}
+
+priv fn read_moment(text: str, side: Side) -> Option<service.Instant> needs { System } {
+    if text.len() < 10 || !text.is_ascii() { return .None }
+    let day = service.Instant.parse("${text[0..10]}T00:00:00Z")?
+    // A day ends when the next date begins. Where the clocks change at midnight, that is neither
+    // 24 hours later nor at the same time of day.
+    if text.len() == 10 { return from_clock(if side == .End { day.moved(DAY)? } else { day }) }
+    let (time, offset) = time_and_offset(text[10..text.len()])
+    if !time.starts_with("T") { return .None }
+    if time.len() == 6 { time.push(":00") }
+    if offset.is_empty() { return from_clock(service.Instant.parse("${text[0..10]}${time}Z")?) }
+    service.Instant.parse("${text[0..10]}$time$offset")
+}
+
+/// A reader's UTC timestamp in this Mac's time zone. A date stays a date.
+pub fn local(text: str) -> str needs { System } {
+    let .Some(at) = service.Instant.parse(text) else { return text.clone() }
+    // An offset is written in whole minutes. Those of the 19th century had seconds.
+    let minutes = ahead(std.f64.floor(at.unix()).to_i64()) / 60
+    let .Some(there) = at.moved(minutes * 60) else { return text.clone() }
+    let size = if minutes < 0 { -minutes } else { minutes }
+    "${there.iso()[0..19]}${if minutes < 0 { "-" } else { "+" }}${two(size / 60)}:${two(size % 60)}"
+}
+
+priv fn two(number: i64) -> str { if number < 10 { "0$number" } else { "$number" } }

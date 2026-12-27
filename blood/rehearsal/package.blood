@@ -9,6 +9,7 @@ Package {
         Dep { name: "messages", allow_ffi: true }
         Dep { name: "objc", source: .Blood, allow_ffi: true }
         Dep { name: "reminders", allow_ffi: true }
+        Dep { name: "server", allow_ffi: true }
         Dep { name: "service", allow_ffi: true }
     ]
     ffi: Ffi {

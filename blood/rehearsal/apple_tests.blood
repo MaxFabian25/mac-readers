@@ -80,6 +80,22 @@ test "a lookup asks for the field that macOS compares" {
     assert contacts.keys_for(.Email { address: "someone@example.invalid" }) == ["givenName", "familyName", "organizationName", "emailAddresses"]
 }
 
+/// The Contacts reader refuses a whole request for one other address, and then no text would
+/// have a name.
+test "the server asks for the names of the addresses that Contacts takes" {
+    let letters = "a".repeat(238)
+    let taken: u64 = 0
+    for handle in [
+        "+120", "+120255501010000", "50%+two@example.invalid", "$letters@example.invalid", "a@b.c", "a_b-c.d@e-f.g"
+        "", "+", "+12", "+1202555010100000", "+one@example.invalid", "+12 02", "1272", "a$letters@example.invalid"
+        "one@example", "one@.example.invalid", "one@example.", "@example.invalid", "one@", "one two@example.invalid", "ø@example.invalid", "one@two@example.invalid"
+    ] {
+        assert server.can_look_up(handle) == contacts.Handle.parse(handle).is_some()
+        if server.can_look_up(handle) { taken += 1 }
+    }
+    assert taken == 6
+}
+
 extern service Lists {
     @objc_class("NSArray") fn lists() -> objc.ObjcClass
     @objc("array") fn empty(cls: objc.ObjcClass) -> objc.Id<reminders.Reminders>

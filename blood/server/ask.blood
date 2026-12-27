@@ -1,0 +1,242 @@
+/// Asks a reader over its Unix socket. Every way this can fail becomes a sentence, so that a reader
+/// that cannot read never looks like an empty list.
+namespace server
+
+@repr(C) @derive(Copy)
+pub struct Watched { pub fd: i32, pub wanted: i16, pub ready: i16 }
+
+/// What the server asks macOS for.
+pub extern service System {
+    fn poll(@ptr mut watched: [Watched], count: u32, milliseconds: i32) -> i32 fails { std.os.Errno } = "poll"
+    fn read(fd: i32, @ptr mut to: [u8], len: u64) -> i64 fails { std.os.Errno } = "read"
+    fn write(fd: i32, @ptr from: [u8], len: u64) -> i64 fails { std.os.Errno } = "write"
+    fn socket(domain: i32, kind: i32, protocol: i32) -> i32 fails { std.os.Errno } = "socket"
+    fn connect(fd: i32, @ptr address: [u8], len: u32) -> i32 fails { std.os.Errno } = "connect"
+    fn control(fd: i32, action: i32, ...value: i32) -> i32 fails { std.os.Errno } = "fcntl"
+    fn set(fd: i32, level: i32, name: i32, @ptr value: [i32], len: u32) -> i32 fails { std.os.Errno } = "setsockopt"
+    fn close(fd: i32) -> i32 = "close"
+    fn look(path: std.ffi.CStr, how: i32) -> i32 = "access"
+    fn now(clock: i32) -> u64 = "clock_gettime_nsec_np"
+    fn local(@ptr unix: [i64], @ptr mut parts: [u8]) -> Option<std.ffi.Ptr<u8>> = "localtime_r"
+}
+
+pub const EINTR: i32 = 4
+priv const EAGAIN: i32 = 35
+priv const EINPROGRESS: i32 = 36
+pub const READABLE: i16 = 1
+pub const WRITABLE: i16 = 4
+
+@derive(Eq, Show, Copy)
+pub enum Reader { Calendar, Reminders, Contacts, Messages }
+
+pub fn Reader.all() -> Vec<Reader> { [.Calendar, .Reminders, .Contacts, .Messages] }
+
+/// The name of the reader, of its program and of its socket.
+pub fn Reader.name(reader: Reader) -> str { std.text.ascii_lower_str(reader.app()) }
+
+pub fn Reader.app(reader: Reader) -> str {
+    match reader { .Calendar => "Calendar", .Reminders => "Reminders", .Contacts => "Contacts", .Messages => "Messages" }
+}
+
+/// Why nothing was read, as the sentence that the agent gets.
+@derive(Eq, Show)
+pub struct Unread { pub why: str }
+
+/// The readers that an agent may use, and the folder that holds them.
+pub struct Readers {
+    pub folder: str
+    pub offered: Vec<Reader>
+    /// How many seconds a reader may stay silent. It is longer than any reader waits for macOS.
+    pub patience: i32
+}
+
+/// `CLOCK_UPTIME_RAW`, which stands still while the Mac sleeps.
+pub fn now() -> u64 needs { System } { System.now(8) }
+
+pub fn Readers.has(readers: Readers, reader: Reader) -> bool needs { System } {
+    provide { std.mem.Arena } {
+        let path = try { std.ffi.CStr.from_str("${readers.folder}/bin/mac-readers-${reader.name()}")? } catch { std.Malformed { .. } => return false }
+        System.look(path, 0) == 0
+    }
+}
+
+priv fn Readers.doctor(readers: Readers) -> str {
+    "Nothing was read. The user can run \"${readers.folder}/bin/mac-readers doctor\" in Terminal to see what to do."
+}
+
+priv fn Readers.unanswered(readers: Readers, reader: Reader) -> Unread needs { System } {
+    let app = reader.app()
+    Unread { why: if readers.has(reader) { "The $app reader did not answer. ${readers.doctor()}" } else { "The $app reader is not installed, so $app cannot be read." } }
+}
+
+priv fn Readers.timed_out(readers: Readers, reader: Reader) -> Unread {
+    Unread { why: "The ${reader.app()} reader runs, but it gave no answer within ${readers.patience} seconds. ${readers.doctor()}" }
+}
+
+/// One open connection to a reader.
+pub struct Connection {
+    pub reader: Reader
+    pub fd: i32
+    request: str
+    sent: u64
+    heard: std.bytes.Bytes
+    pub until: u64
+}
+
+pub enum Progress { Waiting, Done { bytes: std.bytes.Bytes }, Failed { error: Unread } }
+
+/// Starts a non-blocking `GET path?query` to `reader`.
+pub fn Readers.open(readers: Readers, reader: Reader, path: str, query: Vec<str>) -> Connection needs { System } fails { Unread } {
+    let url = if query.is_empty() { path.clone() } else { "$path?${std.text.join(query, "&")}" }
+    let request = "GET $url HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+    let fd = try { open_socket("${readers.folder}/run/${reader.name()}.sock")? } catch {
+        std.os.Errno { .. } => fail readers.unanswered(reader)
+    }
+    let until = now() + readers.patience.to_u64() * 1_000_000_000
+    Connection { reader, fd, request, sent: 0, heard: std.bytes.Bytes.new(), until }
+}
+
+pub fn Connection.wanted(conn: Connection) -> i16 {
+    if conn.sent < conn.request.len() { WRITABLE } else { READABLE }
+}
+
+pub fn Connection.close(conn: Connection) needs { System } {
+    let _ = System.close(conn.fd)
+}
+
+/// Advances `conn` after `poll` reported `ready` at time `at`.
+pub fn Connection.step(mut conn: Connection, readers: Readers, ready: i16, at: u64) -> Progress needs { System } {
+    if ready == 0 {
+        if at >= conn.until { return .Failed { error: readers.timed_out(conn.reader) } }
+        return .Waiting
+    }
+    if conn.sent < conn.request.len() {
+        let whole: [u8] = conn.request
+        let rest = whole[conn.sent..whole.len()]
+        let wrote = try { write_once(conn.fd, rest)? } catch {
+            std.os.Errno { code } => {
+                if code == EAGAIN || code == EINTR {
+                    if at >= conn.until { return .Failed { error: readers.timed_out(conn.reader) } }
+                    return .Waiting
+                }
+                return .Failed { error: readers.unanswered(conn.reader) }
+            }
+        }
+        conn.sent = conn.sent + wrote.to_u64()
+        if at >= conn.until { return .Failed { error: readers.timed_out(conn.reader) } }
+        return .Waiting
+    }
+    let more = try { read_part(conn.fd, mut conn.heard)? } catch {
+        std.os.Errno { code } => {
+            if code == EAGAIN {
+                if at >= conn.until { return .Failed { error: readers.timed_out(conn.reader) } }
+                return .Waiting
+            }
+            return .Failed { error: readers.unanswered(conn.reader) }
+        }
+    }
+    if Reply.from(conn.heard.view_of()) is .Some(_) {
+        return .Done { bytes: std.mem.replace(mut conn.heard, std.bytes.Bytes.new()) }
+    }
+    if !more { return .Failed { error: readers.unanswered(conn.reader) } }
+    if at >= conn.until { return .Failed { error: readers.timed_out(conn.reader) } }
+    .Waiting
+}
+
+@derive(std.Json)
+priv struct Refusal { error: str, detail: str }
+
+/// Decodes a reader's HTTP reply into `T`, or fails with the sentence for the agent.
+pub fn Readers.decode<T: std.Json>(readers: Readers, reader: Reader, bytes: [u8]) -> T needs { System } fails { Unread } {
+    let app = reader.app()
+    let doctor = readers.doctor()
+    let odd = "The $app reader answered in a form this version of mac-readers does not know. Nothing was read. Installing mac-readers again brings both parts to the same version."
+    let .Some(reply) = Reply.from(bytes) else { fail readers.unanswered(reader) }
+    try {
+        let doc = std.json.Doc.parse_bytes(reply.body)?
+        let version: Option<i64> = match doc.root().get("version") { .Some(node) => node.as_i64(), .None => .None }
+        if version != .Some(service.API_VERSION.to_i64()) { fail Unread { why: odd } }
+        if reply.status == 200 { return doc.decode<T>()? }
+        let refusal = doc.decode<Refusal>()?
+        fail Unread { why: if refusal.error == "accessNotGranted" { "macOS does not let the $app reader read $app. $doctor" } else { "The $app reader refused: ${refusal.detail}" } }
+    } catch {
+        std.json.Bad { .. } => fail Unread { why: odd }
+        Unread { why } => fail Unread { why }
+    }
+}
+
+/// Opens a non-blocking Unix socket to `path`.
+priv fn open_socket(path: str) -> i32 needs { System } fails { std.os.Errno } {
+    // `struct sockaddr_un`: its length, `AF_UNIX` and the path.
+    let address: [u8; 106] = [0; 106]
+    if path.len() > 103 { fail std.os.Errno { code: 63 } }
+    address[0] = 106
+    address[1] = 1
+    for i in 0..path.len() { address[i + 2] = path.byte(i) }
+    let fd = System.socket(1, 1, 0)?
+    errdefer { let _ = System.close(fd) }
+    // `F_SETFL` and `O_NONBLOCK`: a call that would wait gives `EAGAIN` instead.
+    let _ = System.control(fd, 4, 4)?
+    // `SOL_SOCKET` and `SO_NOSIGPIPE`: writing to a reader that left gives an error and does not
+    // end the server.
+    let _ = System.set(fd, 0xFFFF, 0x1022, [1], 4)?
+    try { let _ = System.connect(fd, address, 106)? } catch {
+        std.os.Errno { code } => if code != EINPROGRESS { fail std.os.Errno { code } }
+    }
+    fd
+}
+
+priv fn write_once(fd: i32, rest: [u8]) -> i64 needs { System } fails { std.os.Errno } {
+    System.write(fd, rest, rest.len())?
+}
+
+priv fn write_all(fd: i32, bytes: [u8]) needs { System } fails { std.os.Errno } {
+    let sent: u64 = 0
+    while sent < bytes.len() {
+        let rest = bytes[sent..bytes.len()]
+        sent = sent + (try { write_once(fd, rest)? } catch { std.os.Errno { code } => { if code != EINTR { fail std.os.Errno { code } }; 0i64 } }).to_u64()
+    }
+}
+
+/// Writes `text`, and says whether somebody still reads there.
+pub fn say(fd: i32, text: str) -> bool needs { System } { try { write_all(fd, text)?; true } catch { std.os.Errno { .. } => false } }
+
+/// Adds what comes next from `fd` to `heard`. False at the end.
+pub fn read_part(fd: i32, mut heard: std.bytes.Bytes) -> bool needs { System } fails { std.os.Errno } {
+    let part: [u8; 16384] = [0; 16384]
+    let len = try { System.read(fd, mut part, 16384)? } catch { std.os.Errno { code } => { if code != EINTR { fail std.os.Errno { code } }; return true } }
+    heard.push_bytes(part[0..len.to_u64()])
+    len > 0
+}
+
+@derive(Copy) priv struct Reply { status: u64, body: [u8] }
+
+/// Nothing when `bytes` is not a whole reply. Every reader says how long its body is.
+priv fn Reply.from(bytes: [u8]) -> Option<Reply> {
+    let mark: [u8] = "\r\n\r\n"
+    let end: u64 = 0
+    while end + 4 <= bytes.len() && bytes[end..end + 4] != mark { end = end + 1 }
+    if end + 4 > bytes.len() { return .None }
+    let head = try { std.text.from_utf8_slice(bytes[0..end])? } catch { std.Malformed { .. } => return .None }
+    let body = bytes[end + 4..bytes.len()]
+    let words = head.split(" ")
+    if words.len() < 2 || !head.starts_with("HTTP/1.1 ") { return .None }
+    for line in head.split("\r\n") {
+        let (name, value) = service.halves(line, ":")
+        if name.eq_ignore_ascii_case("content-length") && value.trim() == "${body.len()}" { return .Some(Reply { status: std.num.parse_u64(words[1]) ?? 0, body }) }
+    }
+    .None
+}
+
+/// `name=text`, safe in a query.
+pub fn pair(name: str, text: str) -> str {
+    let digits: [u8] = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.new()
+    out.push_str("$name=")
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        if std.text.is_ascii_alnum(byte) || byte == 45 || byte == 46 || byte == 95 || byte == 126 { out.push_byte(byte) }
+        else { out.push_byte(37); out.push_byte(digits[(byte / 16).to_u64()]); out.push_byte(digits[(byte % 16).to_u64()]) }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}

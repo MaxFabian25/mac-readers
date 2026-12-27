@@ -1,0 +1,83 @@
+/// The command `mac-readers`. `mac-readers mcp [READER...]` serves the tools to an agent. Every other
+/// command belongs to the program `mac-readers-setup` beside this one, which is made with Bun, so an
+/// agent never starts Bun.
+namespace server
+
+/// Its own words and place, and the program that takes over.
+extern service Start {
+    fn count() -> std.ffi.Ptr<u8> = "_NSGetArgc"
+    fn words() -> std.ffi.Ptr<u8> = "_NSGetArgv"
+    fn copy_number(@ptr mut to: [u64], from: std.ffi.Ptr<u8>, len: u64) -> std.ffi.Ptr<u8> = "memcpy"
+    /// `from` is an address in the list of words, which ends with a zero.
+    fn copy_address(@ptr mut to: [u64], from: u64, len: u64) -> std.ffi.Ptr<u8> = "memcpy"
+    fn copy_word(@ptr mut to: [u8], from: u64, len: u64) -> u64 = "strlcpy"
+    fn own_path(@ptr mut to: [u8], mut size: u32) -> i32 = "_NSGetExecutablePath"
+    fn become(path: std.ffi.CStr, words: u64) -> i32 fails { std.os.Errno } = "execv"
+}
+
+/// The address of the list of words that this program was started with.
+priv fn words_at() -> u64 needs { Start } {
+    let at: [u64; 1] = [0]
+    let _ = Start.copy_number(mut at, Start.words(), 8)
+    at[0]
+}
+
+/// The words after the program's own name. A longer word than any that `mcp` takes is cut.
+priv fn words() -> Vec<str> needs { Start } {
+    let count: [u64; 1] = [0]
+    let _ = Start.copy_number(mut count, Start.count(), 4)
+    let found: Vec<str> = []
+    for i in 1..count[0] {
+        let at: [u64; 1] = [0]
+        let _ = Start.copy_address(mut at, words_at() + i * 8, 8)
+        let word: [u8; 64] = [0; 64]
+        let _ = Start.copy_word(mut word, at[0], 64)
+        found.push(service.text_before_zero(word))
+    }
+    found
+}
+
+/// Becomes the program that installs, checks and removes the readers. It gets the same words.
+priv fn set_up() -> str needs { Start, service.Mac, std.mem.Arena } fails { service.Stop } {
+    let path: [u8; 1024] = [0; 1024]
+    let size: u32 = 1024
+    let ok = Start.own_path(mut path, mut size) == 0
+    let given = service.text_before_zero(path)
+    // macOS cuts a longer path without saying so, and what is left may name another place.
+    let found: Option<str> = if !ok || given.is_empty() || given.len() >= 1023 { .None } else { service.real_path(given)? }
+    let .Some(own) = found else { return "This program cannot find its own folder. Start it by its full path." }
+    let other = "$own-setup"
+    try { let _ = Start.become(service.c_text(other)?, words_at())?; "" } catch {
+        std.os.Errno { code } => "$other did not start (os error $code). Installing mac-readers again puts it back."
+        service.Stop { reason } => reason
+    }
+}
+
+/// The readers that `names` lists, or every installed one when it lists none.
+priv fn chosen(home: str, names: [str], patience: i32) -> Readers needs { System } fails { service.Stop } {
+    let readers = Readers { folder: "$home/${service.FOLDER_IN_HOME}", offered: [], patience }
+    for name in names {
+        let found = false
+        for reader in Reader.all() { if reader.name() == name { readers.offered.push(reader); found = true } }
+        if !found { fail service.Stop { reason: "\"$name\" is not a reader. After \"mac-readers mcp\" come the readers that this agent may use: calendar, reminders, contacts or messages. Without any, it may use every installed one." } }
+    }
+    if names.is_empty() { for reader in Reader.all() { if readers.has(reader) { readers.offered.push(reader) } } }
+    if readers.offered.is_empty() { fail service.Stop { reason: "No reader is installed." } }
+    readers
+}
+
+/// Serves until standard input ends. `rehearsal` starts it with less patience.
+pub fn serve(names: [str], patience: i32) needs { System, service.Mac, std.mem.Arena } fails { service.Stop } {
+    chosen(service.home()?, names, patience)?.serve()
+}
+
+pub fn main() -> u8 {
+    provide { Start, System, service.Mac, std.mem.Arena } {
+        let words = words()
+        let why = try {
+            if words.is_empty() || words[0] != "mcp" { set_up()? } else { serve(words[1..words.len()], 60)?; return 0 }
+        } catch { service.Stop { reason } => reason }
+        let _ = say(2, "$why\n")
+        1
+    }
+}

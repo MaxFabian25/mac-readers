@@ -1,7 +1,7 @@
-// Looks inside the built readers for what they can ask macOS to do. Each list
-// is complete, so one more library, call or permission fails here. Run
+// Looks inside the built readers and server for what they can ask macOS to do.
+// Each list is complete, so one more library, call or permission fails here. Run
 // `bun run check build` first. Anyone can do the same by hand with `otool -L`
-// and `strings` on an installed reader.
+// and `strings` on an installed program.
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Console, Effect, FileSystem, Schema } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -163,6 +163,21 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     `),
     libraries: ["libSystem.B", "libsqlite3"],
   },
+  // The server, which an agent starts. It can open a socket to a reader and
+  // start the program beside it, and has no call that opens a file.
+  "mac-readers": {
+    identifier: "dev.maximilianfabian.mac-readers",
+    frameworks: [],
+    permission: [],
+    entitlements: [],
+    calls: ["backtrace:"],
+    imports: list(`
+      _NSGetArgc _NSGetArgv _NSGetExecutablePath __error access
+      clock_gettime_nsec_np close connect execv fcntl getenv localtime_r memcpy
+      poll read realpath setsockopt socket strlcpy write
+    `),
+    libraries: ["libSystem.B"],
+  },
 };
 
 class BinaryCheckFailed extends Schema.TaggedError<
@@ -253,7 +268,7 @@ const program = Effect.gen(function* () {
     return yield* new BinaryCheckFailed({ message: wrong.join("\n") });
   }
   yield* Console.log(
-    "Each reader links only its own framework, names only its own permission and makes only the listed calls.",
+    "Each reader links only its own framework and names only its own permission, the server has neither, and each makes only the listed calls.",
   );
 });
 

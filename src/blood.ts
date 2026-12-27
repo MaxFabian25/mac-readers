@@ -1,4 +1,4 @@
-// Builds the readers in blood/ with a pinned Blood compiler. The first build
+// Builds the programs in blood/ with a pinned Blood compiler. The first build
 // downloads it to target/, checks its checksum and leaves it there.
 // `bun --no-env-file src/blood.ts check calendar` runs it by hand.
 import { BunRuntime, BunServices } from "@effect/platform-bun";
@@ -125,19 +125,27 @@ const fetchPackage = Effect.fnUntraced(function* (cwd: string) {
   yield* download(yield* compiler, ["pkg", "fetch"], cwd);
 });
 
-/** Takes the Messages reader and the tests' program out of the workspace at
- * `folder`. The compiler reads every package there, also one that a program does
- * not use, and a change in it can change the machine code of that program. */
-const leaveOutMessages = Effect.fnUntraced(function* (folder: string) {
+/** Takes every other one of these programs out of the workspace at `folder`: the
+ * Messages reader, the one that serves agents, and the tests' own, which uses all.
+ * The compiler reads every package there, also one that a program does not use,
+ * and a change in it can change the machine code of that program. */
+const leaveOthersOut = Effect.fnUntraced(function* (
+  name: string,
+  folder: string,
+) {
+  if (name === "rehearsal") return;
+  const others = ["messages", "rehearsal", "server"].filter(
+    (other) => other !== name,
+  );
   const fs = yield* FileSystem.FileSystem;
   const workspace = `${folder}/workspace.blood`;
   const members = yield* fs.readFileString(workspace);
   yield* fs.writeFileString(
     workspace,
-    members.replace(', "messages", "rehearsal"', ""),
+    others.reduce((left, other) => left.replace(`, "${other}"`, ""), members),
   );
-  for (const member of ["messages", "rehearsal"]) {
-    yield* fs.remove(`${folder}/${member}`, { recursive: true });
+  for (const other of others) {
+    yield* fs.remove(`${folder}/${other}`, { recursive: true });
   }
 });
 
@@ -156,9 +164,7 @@ export const buildProgram = Effect.fn("buildProgram")(function* (
   }
   yield* fs.copy(`${ROOT}/blood`, copy);
   yield* fs.remove(`${copy}/.blood`, { recursive: true, force: true });
-  if (name !== "messages" && name !== "rehearsal") {
-    yield* leaveOutMessages(copy);
-  }
+  yield* leaveOthersOut(name, copy);
   yield* fetchPackage(copy);
   yield* blood(["--db", store, "build", `${name}.main`, "-o", to], copy);
 });

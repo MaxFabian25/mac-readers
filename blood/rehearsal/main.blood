@@ -124,6 +124,8 @@ pub fn main() -> u8 {
             "texts" => read_texts()
             "writes" => say(said(try refuse_writes()))
             "settings" => say(said(try ignore_settings()))
+            // What an agent starts, with less patience for a silent reader.
+            "mcp" => { provide { server.System } { let _ = try server.serve([], 1) } }
             _ => try { run(reader)? } catch { service.Stop { reason } => service.log(reader, "will not start: $reason") }
         }
         1

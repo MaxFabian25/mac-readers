@@ -1,4 +1,4 @@
-// Promises about the readers that hold because of what their source in blood/
+// Promises about the programs that hold because of what their source in blood/
 // does not say. Each list is complete: a new call, log line, dependency or
 // permission fails here until someone adds it to the list, where a reviewer sees
 // it. The compiler refuses a call to macOS that a package.blood does not name.
@@ -10,10 +10,10 @@ import * as fs from "node:fs";
 import { READERS } from "../src/readers.ts";
 
 const BLOOD = `${import.meta.dir}/../blood`;
-/** Only for the tests, and in no reader. */
+/** Only for the tests, and in no program that is installed. */
 const TESTS = "rehearsal";
 
-/** Every file that ends up in a reader, without comments. */
+/** Every file that ends up in a program, without comments. */
 const files = new Map(
   fs
     .readdirSync(BLOOD, { recursive: true, encoding: "utf8" })
@@ -126,6 +126,13 @@ const MESSAGES = `
   sqlite3_errstr sqlite3_extended_errcode sqlite3_finalize sqlite3_open_v2
   sqlite3_prepare_v2 sqlite3_set_authorizer sqlite3_step
 `;
+/** It asks the readers on their sockets, answers the agent, and becomes the program
+ * beside it for every other command. */
+const SERVER = `
+  _NSGetArgc _NSGetArgv _NSGetExecutablePath access clock_gettime_nsec_np close
+  connect execv fcntl localtime_r memcpy poll read setsockopt socket strlcpy
+  write
+`;
 const listed = (names: string) => names.trim().split(/\s+/).sort();
 
 test("each part makes only the listed calls to macOS and Apple", () => {
@@ -136,11 +143,12 @@ test("each part makes only the listed calls to macOS and Apple", () => {
     ["reminders", REMINDERS, ["apple", "objc", "service"], ["EventKit"]],
     ["contacts", CONTACTS, ["apple", "objc", "service"], ["Contacts"]],
     ["messages", MESSAGES, ["service"], []],
+    ["server", SERVER, ["service"], []],
   ] as const) {
     const found = manifest(name);
     expect(found.calls, name).toEqual(listed(calls));
-    // No way into files, the network, the clock or another program from Blood's
-    // own library.
+    // No way into files, the network, the clock, threads or another program from
+    // Blood's own library.
     expect(found.caps, name).toBe("");
     expect(found.dependencies, name).toEqual([...dependencies]);
     expect(found.frameworks, name).toEqual([...frameworks]);
@@ -148,7 +156,7 @@ test("each part makes only the listed calls to macOS and Apple", () => {
       name === "messages" ? ["sqlite3"] : [],
     );
     expect(found.sources, name).toEqual(
-      name === "apple" || name === "service" ? [] : ["info.c"],
+      ["apple", "service", "server"].includes(name) ? [] : ["info.c"],
     );
     for (const key of found.keys) {
       expect(
@@ -172,7 +180,7 @@ test("each part makes only the listed calls to macOS and Apple", () => {
   }
   const workspace = files.get("workspace.blood") ?? "";
   expect(strings(workspace).sort()).toEqual(
-    ["apple", "service", ...READERS, TESTS].sort(),
+    ["apple", "service", "server", ...READERS, TESTS].sort(),
   );
 });
 
@@ -203,10 +211,14 @@ test("no file leaves the checks of the compiler", () => {
 // `log (`, a dot on the next line, `="write"` and a comment behind any part.
 test("no line writes a listed call in another way", () => {
   expect(
-    where(/\b(?:log|listen|enter|open|read|socket|send|write)\s+\(/),
+    where(
+      /\b(?:log|listen|enter|open|open_socket|read|socket|send|write|say|write_all|write_once|connect|become)\s+\(/,
+    ),
   ).toEqual([]);
   expect(
-    where(/(?:\s\.|\.\s)\s*(?:log|listen|open|read|socket|send|write)\b/),
+    where(
+      /(?:\s\.|\.\s)\s*(?:log|listen|open|read|socket|send|write|connect|become)\b/,
+    ),
   ).toEqual([]);
   expect(where(/=(?! ")\s*"/)).toEqual([]);
   expect(where(/\/\//)).toEqual([]);
@@ -223,6 +235,8 @@ test("only the listed files name calls, listen or enter the sandbox", () => {
     "contacts/contacts_kit.blood",
     "messages/sqlite.blood",
     "reminders/eventkit.blood",
+    "server/ask.blood",
+    "server/main.blood",
     "service/log.blood",
     "service/sandbox.blood",
     "service/serve.blood",
@@ -255,7 +269,7 @@ test("the calls that could open more name what they open", () => {
   const calls = [...files].flatMap(([path, source]) =>
     [
       ...source.matchAll(
-        /(?:= "(?:open|read|socket)"|\b(?:Sqlite|Database|Clients|Sockets)\.(?:open|read|socket)\(.*?\))/gs,
+        /(?:= "(?:open|read|socket)"|\b(?:Sqlite|Database|Clients|Sockets|System)\.(?:open|read|socket)\(.*?\))/gs,
       ),
     ].map(([call]) => `${path} ${call}`),
   );
@@ -264,6 +278,10 @@ test("the calls that could open more name what they open", () => {
       "messages/sqlite.blood Database.open(path: str)",
       "messages/sqlite.blood Sqlite.open(at, mut raw, READ_ONLY, .None)",
       "messages/store.blood Database.open(path)",
+      'server/ask.blood = "read"',
+      'server/ask.blood = "socket"',
+      "server/ask.blood System.read(fd, mut part, 16384)",
+      "server/ask.blood System.socket(1, 1, 0)",
       'service/serve.blood = "read"',
       "service/serve.blood Clients.read(client.fd, mut part, 16384)",
       'service/socket.blood = "socket"',
@@ -281,12 +299,40 @@ test("only the listed calls write", () => {
   );
   expect(calls.sort()).toEqual(
     [
+      'server/ask.blood = "write"',
+      "server/ask.blood System.write(fd, rest, rest.len()",
       'service/log.blood = "write"',
       "service/log.blood LogFile.write(2, whole, whole.len()",
       'service/serve.blood = "write"',
       "service/serve.blood Clients.send(client.fd, rest, rest.len()",
     ].sort(),
   );
+});
+
+// It has no sandbox, because macOS lets no program enter one twice, and an agent's
+// app may start it inside one. So each way out of it is here.
+test("the server talks only to the agent and its readers, and starts only the program beside it", () => {
+  const calls = [...files]
+    .filter(([path]) => path.startsWith("server/"))
+    .flatMap(([path, source]) =>
+      [
+        ...source.matchAll(
+          /= "(?:connect|execv)"|(?<!fn )\b(?:open_socket|say|write_all|write_once|\w+\.(?:become|connect))\((?:"[^"]*"|[^"()]|\([^()]*\))*\)/g,
+        ),
+      ].map(([call]) => `${path} ${call}`),
+    );
+  expect(calls.sort()).toEqual([
+    'server/ask.blood = "connect"',
+    "server/ask.blood System.connect(fd, address, 106)",
+    'server/ask.blood open_socket("${readers.folder}/run/${reader.name()}.sock")',
+    "server/ask.blood write_all(fd, text)",
+    "server/ask.blood write_once(conn.fd, rest)",
+    "server/ask.blood write_once(fd, rest)",
+    'server/main.blood = "execv"',
+    "server/main.blood Start.become(service.c_text(other)?, words_at())",
+    'server/main.blood say(2, "$why\\n")',
+    'server/serve.blood say(1, "$reply\\n")',
+  ]);
 });
 
 // A line may hold the reader's name, a path of its own, a status and an error of

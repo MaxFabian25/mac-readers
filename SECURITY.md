@@ -29,7 +29,7 @@ It can't see or stop the agent's other tools. An agent with email, a browser or 
 
 ### The company behind the model gets your data
 
-An agent sends what it reads to the company that runs its model. That company's terms decide what happens to it. Your agent app may also keep it in its own history on your Mac. mac-readers itself sends nothing anywhere. Bun, which the command is built with, reports its own crashes to its makers, and mac-readers switches that off.
+An agent sends what it reads to the company that runs its model. That company's terms decide what happens to it. Your agent app may also keep it in its own history on your Mac. mac-readers itself sends nothing anywhere. Bun, which the installer is built with, reports its own crashes to its makers, and mac-readers switches that off.
 
 ### Another program on your Mac uses the readers
 
@@ -59,7 +59,9 @@ Three layers stand behind the promise that it only reads:
 2. **The built programs.** A check lists the frameworks, calls and permissions in each finished program. For the Messages reader, a test also starts the finished program and asks macOS what it may do: with files, with other programs, on the network and with each service that macOS lists at that moment.
 3. **macOS.** Each reader puts itself in a sandbox, which macOS enforces, before it reads anything. If macOS refuses the sandbox, the reader stops.
 
-What the sandbox closes depends on the reader:
+The program that your agent starts holds no permission, and it reaches your data only by asking the readers. The first two layers cover it too. It has no call that opens a file, it connects to nothing but the readers' sockets, and it starts nothing but the installer beside it. It has no sandbox of its own, because macOS refuses one to a program that an agent's app already runs in a sandbox.
+
+What a reader's sandbox closes depends on the reader:
 
 - **Messages:** everything is closed except reading the Messages database and using the lock file beside it. The reader can't open or look at another file, reach a network, start another program or talk to a service of macOS. Of the folders that hold the database, and of an unfinished change beside it, it can see facts such as the size and the date, and not what is in them.
 - **Calendar, Reminders and Contacts:** Apple's frameworks use services of macOS that Apple doesn't list, so these rules can't start from "everything is closed". They name what is closed:
@@ -77,18 +79,18 @@ Two things stay open for those three readers:
 
 ### The code that you download
 
-The readers are built on your Mac from this repository. The first build downloads the Blood compiler from its project on GitHub, and `src/blood.ts` holds the version and the checksum that it must have. It also downloads the part of the same project that calls Apple's frameworks, and `blood/package.lock` holds its commit and checksum. A compiler can put anything into the programs that it builds, so by installing the readers you trust that project. The command is built with the Bun that is on your Mac from Effect, whose version and checksum are in `bun.lock`. Nothing is downloaded after the installation, and mac-readers doesn't update itself.
+The readers and the program that your agent starts are built on your Mac from this repository. The first build downloads the Blood compiler from its project on GitHub, and `src/blood.ts` holds the version and the checksum that it must have. It also downloads the part of the same project that calls Apple's frameworks, and `blood/package.lock` holds its commit and checksum. A compiler can put anything into the programs that it builds, so by installing the readers you trust that project. The installer is built with the Bun that is on your Mac from Effect, whose version and checksum are in `bun.lock`. Nothing is downloaded after the installation, and mac-readers doesn't update itself.
 
 ## What ends up in a log
 
-Each reader writes a log in `~/.mac-readers/logs`, in a folder that only your account can open. A line holds the route and whether it worked, such as `messages: GET /v1/texts 200`. A request for anything else is only called an unknown request. No line that mac-readers writes holds what was read or which person or time was asked about. When a mistake ends a reader, the line names the place in the code. Apple's frameworks can add lines of their own to the same file, and mac-readers has no say in those. SQLite would write its errors to the Mac's system log, in words that can hold what is in the database, so the Messages reader switches that off. The command that your agent runs writes no log.
+Each reader writes a log in `~/.mac-readers/logs`, in a folder that only your account can open. A line holds the route and whether it worked, such as `messages: GET /v1/texts 200`. A request for anything else is only called an unknown request. No line that mac-readers writes holds what was read or which person or time was asked about. When a mistake ends a reader, the line names the place in the code. Apple's frameworks can add lines of their own to the same file, and mac-readers has no say in those. SQLite would write its errors to the Mac's system log, in words that can hold what is in the database, so the Messages reader switches that off. The program that your agent starts writes no log.
 
 ## Check it yourself
 
 - `strings ~/.mac-readers/bin/mac-readers-calendar | grep -E '^[a-z][A-Za-z0-9:]*:$'` shows the calls that the program can make to Apple's frameworks. Those that save or remove something would start with `save` or `remove`. For Contacts, the call that changes something is `executeSaveRequest:`.
 - `otool -L ~/.mac-readers/bin/mac-readers-messages` shows the system libraries a reader uses. For the Messages reader, one of them is SQLite.
 - `codesign -d --entitlements - ~/.mac-readers/bin/mac-readers-contacts` shows what a reader's signature lets it ask macOS for. Calendar and Contacts each name their own app, and the other two name nothing.
-- `lsof -nP -i -a -c mac-readers` shows the readers' internet connections. It prints nothing.
+- `lsof -nP -i -a -c mac-readers` shows the internet connections of the readers and of the program that your agent starts. It prints nothing.
 - `bun run check faults` puts mistakes in a copy of the code, such as a call that saves an event or a message text in the log, and shows that a check catches each one.
 
 ## Report a problem

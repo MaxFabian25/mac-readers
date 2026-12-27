@@ -11,12 +11,6 @@ export class NotReady extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("NotReady", { message: Schema.String }) {}
 
-/** What doctor says in place of the sentence meant for an agent. */
-const IN_SHORT: { readonly [Kind in ReaderProblem["kind"]]?: string } = {
-  stopped: "installed, but it does not run",
-  silent: "it runs, but it does not answer. macOS or your Mac may be busy",
-};
-
 /** A reader that has just started needs a moment before it answers. */
 const whenStarted = (reader: Reader) =>
   health(reader).pipe(
@@ -50,6 +44,9 @@ const examine = Effect.fnUntraced(function* (reader: Reader) {
   const paths = pathsIn(yield* Home);
   const fs = yield* FileSystem.FileSystem;
   const launchd = yield* Launchd;
+  if (!(yield* fs.exists(paths.binary(reader)))) {
+    return { ready: true, lines: ["not installed"] };
+  }
   return yield* whenStarted(reader).pipe(
     // macOS gives Full Disk Access only to a program that starts after the
     // user allowed it, so a reader without access gets one fresh start.
@@ -84,9 +81,6 @@ const examine = Effect.fnUntraced(function* (reader: Reader) {
     Effect.catchTag(
       "ReaderProblem",
       Effect.fnUntraced(function* ({ kind, message }) {
-        if (kind === "missing") {
-          return { ready: true, lines: ["not installed"] };
-        }
         if (kind === "refused") {
           const { app } = APPS[reader];
           return {
@@ -104,7 +98,7 @@ const examine = Effect.fnUntraced(function* (reader: Reader) {
         return {
           ready: false,
           lines: [
-            IN_SHORT[kind] ?? message,
+            kind === "stopped" ? `installed, but ${message}` : message,
             ...log
               .trimEnd()
               .split("\n")

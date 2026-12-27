@@ -43,9 +43,9 @@ const run = Effect.fnUntraced(function* (
   }
 });
 
-/** Compiles the command. An agent may start it in any folder, so it must not
- * load that folder's .env or bunfig.toml. Tests compile a program of their
- * own, which prints what it got. */
+/** Compiles the program that installs and checks. The user may start it in any
+ * folder, so it must not load that folder's .env or bunfig.toml. Tests compile a
+ * program of their own, which prints what it got. */
 export const compile = (to: string, program = `${ROOT}/src/main.ts`) =>
   run(
     process.execPath,
@@ -61,25 +61,28 @@ export const compile = (to: string, program = `${ROOT}/src/main.ts`) =>
     "bun did not start",
   );
 
-/** What macOS enforces for a reader. Without "runtime", any program the user
- * runs could start the reader with a library of its own inside, or attach a
+/** What macOS enforces for a program. Without "runtime", any program the user
+ * runs could start a reader with a library of its own inside, or attach a
  * debugger to it, and so hold the reader's permission. With it, macOS lets a
  * program ask for Calendar or Contacts only if its signature says so. */
-const signing = (reader: Reader) => [
+const signing = (name: Reader | "server") => [
   "--options",
   "runtime",
-  ...(reader === "calendar" || reader === "contacts"
-    ? ["--entitlements", `${ROOT}/blood/${reader}/Entitlements.plist`]
+  ...(name === "calendar" || name === "contacts"
+    ? ["--entitlements", `${ROOT}/blood/${name}/Entitlements.plist`]
     : []),
 ];
 
-/** Compiles and signs one reader from this folder. */
-const buildReader = Effect.fnUntraced(function* (
-  reader: Reader,
+/** Compiles and signs one program from blood/. */
+const buildSigned = Effect.fnUntraced(function* (
+  name: Reader | "server",
   identity: string,
 ) {
-  const program = `${BUILT}/mac-readers-${reader}`;
-  yield* buildProgram(reader, program).pipe(
+  const [program, identifier] =
+    name === "server"
+      ? [`${BUILT}/mac-readers`, "dev.maximilianfabian.mac-readers"]
+      : [`${BUILT}/mac-readers-${name}`, labelOf(name)];
+  yield* buildProgram(name, program).pipe(
     Effect.catchTag("BloodFailed", ({ message }) =>
       failed(`${message}. Nothing was installed.`),
     ),
@@ -91,8 +94,8 @@ const buildReader = Effect.fnUntraced(function* (
       "--sign",
       identity,
       "--identifier",
-      labelOf(reader),
-      ...signing(reader),
+      identifier,
+      ...signing(name),
       program,
     ],
     "codesign is missing",
@@ -152,10 +155,10 @@ export const build = Effect.fn("build")(function* (
   yield* source;
   const fs = yield* FileSystem.FileSystem;
   yield* fs.makeDirectory(BUILT, { recursive: true });
-  for (const reader of readers) {
-    yield* buildReader(reader, identity);
+  for (const name of [...readers, "server" as const]) {
+    yield* buildSigned(name, identity);
   }
-  yield* compile(`${BUILT}/mac-readers`);
+  yield* compile(`${BUILT}/mac-readers-setup`);
 });
 
 const xml = (text: string) =>
@@ -248,6 +251,8 @@ export const place = Effect.fn("place")(function* (
     yield* launchd.load(paths.agent(reader));
     yield* Console.log(`${label} is installed and runs.`);
   }
+  // The command starts the other one, so that one comes first.
+  yield* put(`${built}/mac-readers-setup`, paths.setup);
   yield* put(`${built}/mac-readers`, paths.command);
 });
 
