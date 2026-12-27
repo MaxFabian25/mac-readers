@@ -4,7 +4,8 @@ namespace messages
 layer ChatDb(at: str): Source needs { Sqlite, service.Mac } {
     fn check() fails { Failed } { check(at)? }
     fn conversations(page: Page, filtered: bool) -> Listed fails { Failed } { conversations(at, page, filtered)? }
-    fn thread(conversation: i64, page: Page) -> Option<Thread> fails { Failed } { thread(at, conversation, page)? }
+    fn thread(conversation: i64, page: Page, deleted: bool) -> Option<Thread> fails { Failed } { thread(at, conversation, page, deleted)? }
+    fn arrivals(since: i64, until: Option<i64>, filtered: bool) -> Arrived fails { Failed } { arrivals(at, since, until, filtered)? }
 }
 
 priv fn run() needs { Sqlite, service.Clients, service.LogFile, service.Mac, service.Sockets, std.mem.Arena } fails { service.Stop } {

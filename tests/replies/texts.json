@@ -4,6 +4,7 @@
   "texts": [
     {
       "id": 2,
+      "guid": "made-up-2",
       "sentAt": "2026-12-11T00:00:01.000Z",
       "fromMe": true,
       "sender": null,
@@ -12,10 +13,12 @@
       "text": "Made-up text 2",
       "textStatus": "text",
       "truncated": false,
+      "deleted": false,
       "attachments": []
     },
     {
       "id": 1,
+      "guid": "made-up-1",
       "sentAt": "2026-12-11T00:00:00.000Z",
       "fromMe": false,
       "sender": "+12025550101",
@@ -24,6 +27,7 @@
       "text": "Made-up hello",
       "textStatus": "text",
       "truncated": false,
+      "deleted": false,
       "attachments": [
         { "name": "photo.jpg", "type": "image/jpeg" },
         { "name": "other.heic", "type": "public.heic" }

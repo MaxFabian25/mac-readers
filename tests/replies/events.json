@@ -2,6 +2,7 @@
   "version": 1,
   "from": "2026-12-10T00:00:00.000Z",
   "to": "2026-12-16T23:00:00.000Z",
+  "calendars": [{ "id": "calendar-1", "name": "Work", "account": "iCloud" }],
   "events": [
     {
       "id": "first",
@@ -14,6 +15,7 @@
       "timeZone": null,
       "status": "tentative",
       "busy": false,
+      "availability": "free",
       "location": null
     },
     {
@@ -27,7 +29,9 @@
       "timeZone": "Europe/Paris",
       "status": "confirmed",
       "busy": true,
+      "availability": "busy",
       "location": "Room 1"
     }
-  ]
+  ],
+  "eventsWithoutDate": 0
 }

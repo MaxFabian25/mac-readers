@@ -2,10 +2,10 @@
 /// them, so no request can put words into one.
 ///
 /// A text is a `message` row with `item_type` 0 and no `associated_message_type`, so reactions
-/// and group events are left out, and so is everything in Recently Deleted. `at` is a text's
-/// time in nanoseconds since 2001-01-01 UTC. Rows written before macOS 10.13 hold seconds,
-/// told apart at 1,000,000,000,000. A text without a date has no place in the order, so it is
-/// left out and counted.
+/// and group events are left out. So is everything in Recently Deleted, except where `TEXTS` is
+/// asked for it. `at` is a text's time in nanoseconds since 2001-01-01 UTC. Rows written before
+/// macOS 10.13 hold seconds, told apart at 1,000,000,000,000. A text without a date has no place
+/// in the order, so it is left out and counted.
 ///
 /// A column of texts is read as the bytes that it is stored in, because a text may not be
 /// UTF-8. It is NULL for a number.
@@ -86,23 +86,30 @@ priv const CONVERSATION: str = """
     """
 
 /// One page of conversation `?1`'s texts, newest first. `?2` is the earliest `at` to include,
-/// `?3` and `?4` the cursor's `at` and id, and `?5` the row count.
+/// `?3` and `?4` the cursor's `at` and id, `?5` the row count, `?6` the first `at` after those to
+/// include, and `?7` whether to include the texts in Recently Deleted. Messages takes a deleted
+/// text out of `chat_message_join`.
 priv const TEXTS: str = """
-    WITH texts AS (
+    WITH linked AS (
+        SELECT message_id FROM chat_message_join WHERE chat_id = ?1
+        UNION
+        SELECT message_id FROM chat_recoverable_message_join WHERE chat_id = ?1
+    ),
+    texts AS (
         SELECT m.ROWID AS id,
             MAX(0, CASE WHEN m.date >= 1000000000000 THEN m.date ELSE m.date * 1000000000 END) AS at,
             m.is_from_me AS from_me, m.handle_id AS handle_id, m.service AS service,
-            m.is_read AS is_read
-        FROM chat_message_join AS j JOIN message AS m ON m.ROWID = j.message_id
-        WHERE j.chat_id = ?1 AND m.item_type = 0 AND COALESCE(m.associated_message_type, 0) = 0 AND m.date IS NOT NULL
-            AND NOT EXISTS (
+            m.is_read AS is_read,
+            EXISTS (
                 SELECT 1 FROM chat_recoverable_message_join AS d
-                WHERE d.chat_id = ?1 AND d.message_id = j.message_id
-            )
+                WHERE d.chat_id = ?1 AND d.message_id = m.ROWID
+            ) AS deleted
+        FROM linked JOIN message AS m ON m.ROWID = linked.message_id
+        WHERE m.item_type = 0 AND COALESCE(m.associated_message_type, 0) = 0 AND m.date IS NOT NULL
     ),
     page AS (
         SELECT * FROM texts
-        WHERE (?2 IS NULL OR at >= ?2)
+        WHERE (?7 OR NOT deleted) AND (?2 IS NULL OR at >= ?2) AND (?6 IS NULL OR at < ?6)
             AND (?3 IS NULL OR at < ?3 OR (at = ?3 AND id < ?4))
         ORDER BY at DESC, id DESC
         LIMIT ?5
@@ -110,16 +117,67 @@ priv const TEXTS: str = """
     SELECT page.id AS id, page.at AS at, page.from_me AS fromMe,
         CASE WHEN typeof(h.id) IN ('text', 'blob') THEN CAST(h.id AS BLOB) END AS sender, CASE WHEN typeof(page.service) IN ('text', 'blob') THEN CAST(page.service AS BLOB) END AS service,
         page.is_read AS isRead, CASE WHEN typeof(m.text) IN ('text', 'blob') THEN CAST(m.text AS BLOB) END AS text,
-        CASE WHEN typeof(m.attributedBody) IN ('text', 'blob') THEN CAST(m.attributedBody AS BLOB) END AS body
+        CASE WHEN typeof(m.attributedBody) IN ('text', 'blob') THEN CAST(m.attributedBody AS BLOB) END AS body,
+        CASE WHEN typeof(m.guid) IN ('text', 'blob') THEN CAST(m.guid AS BLOB) END AS guid, page.deleted AS deleted
     FROM page
     JOIN message AS m ON m.ROWID = page.id
     LEFT JOIN handle AS h ON h.ROWID = page.handle_id
     ORDER BY page.at DESC, page.id DESC
     """
 
-/// How many texts the two statements above leave out because they have no date: in conversation
+/// The texts of all conversations in the order in which they reached this Mac, because each new
+/// one gets a higher `ROWID`, whenever it was sent. `?1` is the earliest `at` to include, `?2` the
+/// first `at` after those to include, and `?3` whether to include the conversations that Messages
+/// keeps out of the main list, and blocked ones. A text in two conversations comes twice.
+/// `answered` also looks at what the user sent at or after `?2`.
+priv const ARRIVALS: str = """
+    WITH texts AS (
+        SELECT m.ROWID AS id, j.chat_id AS chat_id,
+            MAX(0, CASE WHEN m.date >= 1000000000000 THEN m.date ELSE m.date * 1000000000 END) AS at,
+            COALESCE(m.is_from_me, 0) <> 0 AS from_me
+        FROM chat_message_join AS j JOIN message AS m ON m.ROWID = j.message_id
+        WHERE m.item_type = 0 AND COALESCE(m.associated_message_type, 0) = 0 AND m.date IS NOT NULL
+            AND NOT EXISTS (
+                SELECT 1 FROM chat_recoverable_message_join AS d
+                WHERE d.chat_id = j.chat_id AND d.message_id = j.message_id
+            )
+    ),
+    recent AS MATERIALIZED (
+        SELECT * FROM texts WHERE at >= ?1
+    ),
+    replies AS (
+        SELECT chat_id, at, id,
+            ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY at DESC, id DESC) AS place
+        FROM recent
+        WHERE from_me
+    ),
+    people AS (
+        SELECT chat_id, COUNT(*) AS count
+        FROM chat_handle_join
+        GROUP BY chat_id
+    )
+    SELECT recent.id AS id, CASE WHEN typeof(m.guid) IN ('text', 'blob') THEN CAST(m.guid AS BLOB) END AS guid,
+        recent.chat_id AS conversation, COALESCE(people.count, 0) AS people,
+        c.is_filtered AS list, c.is_blackholed AS blocked, recent.at AS at, recent.from_me AS fromMe,
+        replies.at IS NOT NULL AND (replies.at > recent.at OR (replies.at = recent.at AND replies.id > recent.id)) AS answered,
+        CASE WHEN typeof(h.id) IN ('text', 'blob') THEN CAST(h.id AS BLOB) END AS sender,
+        CASE WHEN typeof(m.text) IN ('text', 'blob') THEN CAST(m.text AS BLOB) END AS text,
+        CASE WHEN typeof(m.attributedBody) IN ('text', 'blob') THEN CAST(m.attributedBody AS BLOB) END AS body
+    FROM recent
+    JOIN message AS m ON m.ROWID = recent.id
+    JOIN chat AS c ON c.ROWID = recent.chat_id
+    LEFT JOIN handle AS h ON h.ROWID = m.handle_id
+    LEFT JOIN people ON people.chat_id = recent.chat_id
+    LEFT JOIN replies ON replies.chat_id = recent.chat_id AND replies.place = 1
+    WHERE (?2 IS NULL OR recent.at < ?2)
+        AND (?3 OR (COALESCE(c.is_filtered, 0) = 0 AND COALESCE(c.is_blackholed, 0) = 0))
+    ORDER BY recent.id, recent.chat_id
+    """
+
+/// How many texts the statements above leave out because they have no date: in conversation
 /// `?1`, or in all when it is NULL. `?2` is whether to count those in the conversations that
-/// Messages keeps out of the main list, and in blocked ones.
+/// Messages keeps out of the main list, and in blocked ones. Those in Recently Deleted never
+/// count.
 priv const UNDATED: str = """
     SELECT COUNT(*) AS count
     FROM message AS m

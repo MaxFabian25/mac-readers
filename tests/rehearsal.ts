@@ -21,7 +21,8 @@ interface Event {
   readonly allDay: boolean;
   readonly timeZone: string | null;
   readonly status: string;
-  readonly free: boolean;
+  /** As EventKit counts it: 0 is busy, 1 is free and 2 is tentative. */
+  readonly availability: number;
   readonly location: string | null;
 }
 const EVENT: Event = {
@@ -34,7 +35,7 @@ const EVENT: Event = {
   allDay: false,
   timeZone: "Europe/Paris",
   status: "confirmed",
-  free: false,
+  availability: 0,
   location: "Room 1",
 };
 interface Reminder {
@@ -126,10 +127,12 @@ export const readReply = Schema.decodeUnknownSync(
             timeZone: Text,
             status: Schema.String,
             busy: Schema.Boolean,
+            availability: Schema.String,
             location: Text,
           }),
         ),
       ),
+      eventsWithoutDate: Schema.optionalKey(Schema.Finite),
       reminders: Schema.optionalKey(
         Schema.Array(
           Schema.Struct({

@@ -378,15 +378,16 @@ describe("each field of a reply", () => {
   });
 
   /** `value` once for each field in it, at any depth, with what `change` makes of
-   * the object that holds the field. */
+   * the object that holds the field. Those in `dropped` and all in them stay. */
   const changed = (
     value: Json,
     change: (fields: Fields, name: string) => Json,
+    dropped: ReadonlyArray<string> = [],
   ): ReadonlyArray<readonly [name: string, changed: Json]> => {
     if (Array.isArray(value)) {
       const items: ReadonlyArray<Json> = value;
       return items.flatMap((item, at) =>
-        changed(item, change).map(
+        changed(item, change, dropped).map(
           ([name, other]) => [name, items.with(at, other)] as const,
         ),
       );
@@ -395,12 +396,14 @@ describe("each field of a reply", () => {
       return [];
     }
     const fields: Fields = value;
-    return Object.entries(fields).flatMap(([key, item]) => [
-      [key, change(fields, key)] as const,
-      ...changed(item, change).map(
-        ([name, other]) => [name, { ...fields, [key]: other }] as const,
-      ),
-    ]);
+    return Object.entries(fields)
+      .filter(([key]) => !dropped.includes(key))
+      .flatMap(([key, item]) => [
+        [key, change(fields, key)] as const,
+        ...changed(item, change, dropped).map(
+          ([name, other]) => [name, { ...fields, [key]: other }] as const,
+        ),
+      ]);
   };
 
   const without = (fields: Fields, name: string) =>
@@ -436,6 +439,7 @@ describe("each field of a reply", () => {
       file: "events",
       empty: ["calendarId", "timeZone", "location"],
       words: { status: ["confirmed", "tentative"] },
+      dropped: ["calendars", "availability", "eventsWithoutDate"],
     },
     {
       tool: "list_reminders",
@@ -477,6 +481,7 @@ describe("each field of a reply", () => {
         service: SERVICES,
         textStatus: ["text", "codeRemoved", "unreadable"],
       },
+      dropped: ["guid", "deleted"],
     },
   ];
 
@@ -513,10 +518,9 @@ describe("each field of a reply", () => {
             what: string,
             change: (fields: Fields, name: string) => Json,
             isTaken: (name: string) => boolean,
-            isTried: (name: string) => boolean = (name) =>
-              !dropped.includes(name),
+            isTried: (name: string) => boolean = () => true,
           ) {
-            for (const [name, other] of changed(reply, change)) {
+            for (const [name, other] of changed(reply, change, dropped)) {
               if (!isTried(name)) continue;
               const given = expect(yield* result(other), `${name}: ${what}`);
               if (isTaken(name)) given.not.toEqual(ODD);

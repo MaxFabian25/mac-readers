@@ -80,9 +80,10 @@ export const chatDb = (path: string, schema = SCHEMA) => {
     associated = 0,
   }: Text) => {
     writer.run(
-      "INSERT INTO message (ROWID, text, attributedBody, handle_id, service, date, is_from_me, is_read, item_type, associated_message_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO message (ROWID, guid, text, attributedBody, handle_id, service, date, is_from_me, is_read, item_type, associated_message_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       [
         id,
+        `made-up-${id}`,
         text,
         body ?? null,
         from ?? 0,
@@ -115,8 +116,21 @@ export const chatDb = (path: string, schema = SCHEMA) => {
 };
 export type ChatDb = ReturnType<typeof chatDb>;
 
+const Arrival = Schema.Struct({
+  id: Schema.Finite,
+  guid: Schema.NullOr(Schema.String),
+  conversation: Schema.Finite,
+  isGroup: Schema.Boolean,
+  list: Schema.String,
+  blocked: Schema.Boolean,
+  sentAt: Schema.String,
+  fromMe: Schema.Boolean,
+  answered: Schema.Boolean,
+  textStatus: Schema.NullOr(Schema.String),
+});
 const Sent = Schema.Struct({
   id: Schema.Finite,
+  guid: Schema.NullOr(Schema.String),
   sentAt: Schema.String,
   fromMe: Schema.Boolean,
   sender: Schema.NullOr(Schema.String),
@@ -125,6 +139,7 @@ const Sent = Schema.Struct({
   text: Schema.NullOr(Schema.String),
   textStatus: Schema.String,
   truncated: Schema.Boolean,
+  deleted: Schema.Boolean,
   attachments: Schema.Array(Schema.Unknown),
 });
 const Conversation = Schema.Struct({
@@ -149,6 +164,7 @@ const Body = Schema.Struct({
   conversation: Schema.optionalKey(Schema.Finite),
   conversations: Schema.optionalKey(Schema.Array(Conversation)),
   texts: Schema.optionalKey(Schema.Array(Sent)),
+  arrivals: Schema.optionalKey(Schema.Array(Arrival)),
   textsWithoutDate: Schema.optionalKey(Schema.Finite),
   next: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });

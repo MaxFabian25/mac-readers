@@ -35,7 +35,7 @@ CREATE TABLE chat (
   is_filtered INTEGER DEFAULT 0, is_blackholed INTEGER DEFAULT 0
 );
 CREATE TABLE message (
-  ROWID INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT, attributedBody BLOB,
+  ROWID INTEGER PRIMARY KEY AUTOINCREMENT, guid TEXT, text TEXT, attributedBody BLOB,
   handle_id INTEGER DEFAULT 0, service TEXT, date INTEGER DEFAULT 0,
   is_from_me INTEGER DEFAULT 0, is_read INTEGER DEFAULT 0,
   item_type INTEGER DEFAULT 0, associated_message_type INTEGER DEFAULT 0

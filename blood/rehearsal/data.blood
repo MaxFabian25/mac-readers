@@ -3,7 +3,10 @@ namespace rehearsal
 @derive(std.Json)
 pub struct Event {
     id: str, calendarId: Option<str>, calendar: str, title: str, start: f64, end: f64, allDay: bool
-    timeZone: Option<str>, status: str, free: bool, location: Option<str>
+    timeZone: Option<str>, status: str
+    /// The number that `EventKit` gives.
+    availability: i64
+    location: Option<str>
 }
 
 @derive(std.Json)

@@ -14,20 +14,20 @@ layer Events: calendar.Source needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
         answers()?
         data().calendars.clone()
     }
-    fn events(from: f64, to: f64) -> Vec<calendar.RawEvent> fails { apple.Nothing } {
+    fn events(from: f64, to: f64) -> calendar.Found fails { apple.Nothing } {
         asked("events $from $to")
         answers()?
         let found: Vec<calendar.RawEvent> = []
         let data = data()
         for event in move data.events {
-            let Event { id, calendarId, calendar, title, start, end, allDay, timeZone, status, free, location } = move event
+            let Event { id, calendarId, calendar: name, title, start, end, allDay, timeZone, status, availability, location } = move event
             found.push(calendar.RawEvent {
-                id, calendar_id: calendarId, calendar, title, start_unix: start, end_unix: end, all_day: allDay, time_zone: timeZone
+                id, calendar_id: calendarId, calendar: name, title, start_unix: start, end_unix: end, all_day: allDay, time_zone: timeZone
                 status: match status { "tentative" => .Tentative, "cancelled" => .Cancelled, _ => .Confirmed }
-                free, location
+                availability: calendar.availability_of(availability), location
             })
         }
-        found
+        calendar.Found { calendars: data.calendars.clone(), events: found }
     }
 }
 
