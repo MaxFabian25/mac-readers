@@ -12,7 +12,7 @@ pub extern service System {
     fn write(fd: i32, @ptr from: [u8], len: u64) -> i64 fails { std.os.Errno } = "write"
     fn socket(domain: i32, kind: i32, protocol: i32) -> i32 fails { std.os.Errno } = "socket"
     fn connect(fd: i32, @ptr address: [u8], len: u32) -> i32 fails { std.os.Errno } = "connect"
-    fn control(fd: i32, action: i32, value: i32) -> i32 fails { std.os.Errno } = "fcntl"
+    fn control(fd: i32, action: i32, ...value: i32) -> i32 fails { std.os.Errno } = "fcntl"
     fn set(fd: i32, level: i32, name: i32, @ptr value: [i32], len: u32) -> i32 fails { std.os.Errno } = "setsockopt"
     fn close(fd: i32) -> i32 = "close"
     fn look(path: std.ffi.CStr, how: i32) -> i32 = "access"
