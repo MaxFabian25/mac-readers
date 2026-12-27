@@ -67,12 +67,12 @@ priv fn chosen(home: str, names: [str], patience: i32) -> Readers needs { System
 }
 
 /// Serves until standard input ends. `rehearsal` starts it with less patience.
-pub fn serve(names: [str], patience: i32) needs { System, service.Mac, std.mem.Arena, std.tasks.Tasks } fails { service.Stop } {
+pub fn serve(names: [str], patience: i32) needs { System, service.Mac, std.mem.Arena } fails { service.Stop } {
     chosen(service.home()?, names, patience)?.serve()
 }
 
 pub fn main() -> u8 {
-    provide { Start, System, service.Mac, std.mem.Arena, std.tasks.PoolTasks } {
+    provide { Start, System, service.Mac, std.mem.Arena } {
         let words = words()
         let why = try {
             if words.is_empty() || words[0] != "mcp" { set_up()? } else { serve(words[1..words.len()], 60)?; return 0 }

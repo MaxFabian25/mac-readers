@@ -129,8 +129,9 @@ const MESSAGES = `
 /** It asks the readers on their sockets, answers the agent, and becomes the program
  * beside it for every other command. */
 const SERVER = `
-  _NSGetArgc _NSGetArgv _NSGetExecutablePath access close connect execv
-  localtime_r memcpy read setsockopt socket strlcpy write
+  _NSGetArgc _NSGetArgv _NSGetExecutablePath access clock_gettime_nsec_np close
+  connect execv fcntl localtime_r memcpy poll read setsockopt socket strlcpy
+  write
 `;
 const listed = (names: string) => names.trim().split(/\s+/).sort();
 
@@ -146,9 +147,9 @@ test("each part makes only the listed calls to macOS and Apple", () => {
   ] as const) {
     const found = manifest(name);
     expect(found.calls, name).toEqual(listed(calls));
-    // No way into files, the network, the clock or another program from Blood's
-    // own library. The server answers several requests at once.
-    expect(found.caps, name).toBe(name === "server" ? ".Scheduler" : "");
+    // No way into files, the network, the clock, threads or another program from
+    // Blood's own library.
+    expect(found.caps, name).toBe("");
     expect(found.dependencies, name).toEqual([...dependencies]);
     expect(found.frameworks, name).toEqual([...frameworks]);
     expect(found.libraries, name).toEqual(
@@ -211,7 +212,7 @@ test("no file leaves the checks of the compiler", () => {
 test("no line writes a listed call in another way", () => {
   expect(
     where(
-      /\b(?:log|listen|enter|open|read|socket|send|write|say|write_all|heard|connect|become)\s+\(/,
+      /\b(?:log|listen|enter|open|open_socket|read|socket|send|write|say|write_all|write_once|connect|become)\s+\(/,
     ),
   ).toEqual([]);
   expect(
@@ -316,16 +317,17 @@ test("the server talks only to the agent and its readers, and starts only the pr
     .flatMap(([path, source]) =>
       [
         ...source.matchAll(
-          /= "(?:connect|execv)"|(?<!fn )\b(?:heard|say|write_all|\w+\.(?:become|connect))\((?:"[^"]*"|[^"()]|\([^()]*\))*\)/g,
+          /= "(?:connect|execv)"|(?<!fn )\b(?:open_socket|say|write_all|write_once|\w+\.(?:become|connect))\((?:"[^"]*"|[^"()]|\([^()]*\))*\)/g,
         ),
       ].map(([call]) => `${path} ${call}`),
     );
   expect(calls.sort()).toEqual([
     'server/ask.blood = "connect"',
     "server/ask.blood System.connect(fd, address, 106)",
-    'server/ask.blood heard("${readers.folder}/run/${reader.name()}.sock", "GET $url HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n", readers.patience)',
-    "server/ask.blood write_all(fd, request)",
+    'server/ask.blood open_socket("${readers.folder}/run/${reader.name()}.sock")',
     "server/ask.blood write_all(fd, text)",
+    "server/ask.blood write_once(conn.fd, rest)",
+    "server/ask.blood write_once(fd, rest)",
     'server/main.blood = "execv"',
     "server/main.blood Start.become(service.c_text(other)?, words_at())",
     'server/main.blood say(2, "$why\\n")',

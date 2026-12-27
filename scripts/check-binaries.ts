@@ -53,15 +53,6 @@ const SERVING = `
   _Block_copy accept clock_gettime_nsec_np objc_release poll setsockopt
 `;
 
-/** Blood's own threads, with which the server answers several requests at once. */
-const WORKERS = `
-  clock_gettime clock_gettime_nsec_np getrlimit kevent64 mach_port_deallocate
-  mach_thread_self nanosleep pthread_attr_destroy pthread_attr_init
-  pthread_attr_set_qos_class_np pthread_attr_setguardsize
-  pthread_attr_setstacksize pthread_create pthread_detach pthread_join sysconf
-  sysctlbyname task_self_trap thread_info
-`;
-
 interface Expected {
   readonly identifier: string;
   readonly frameworks: ReadonlyArray<string>;
@@ -180,10 +171,10 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     permission: [],
     entitlements: [],
     calls: ["backtrace:"],
-    imports: list(`${WORKERS}
-      _NSGetArgc _NSGetArgv _NSGetExecutablePath __error access close connect
-      execv fcntl getenv localtime_r memcpy read realpath setsockopt socket
-      strlcpy write
+    imports: list(`
+      _NSGetArgc _NSGetArgv _NSGetExecutablePath __error access
+      clock_gettime_nsec_np close connect execv fcntl getenv localtime_r memcpy
+      poll read realpath setsockopt socket strlcpy write
     `),
     libraries: ["libSystem.B"],
   },

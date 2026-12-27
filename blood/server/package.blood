@@ -1,12 +1,13 @@
 Package {
     name: "server"
     entry: "server.main"
-    caps: [.Scheduler]
+    caps: []
     deps: [Dep { name: "service", allow_ffi: true }]
     ffi: Ffi {
         symbols: [
-            "_NSGetArgc", "_NSGetArgv", "_NSGetExecutablePath", "access", "close", "connect", "execv",
-            "localtime_r", "memcpy", "read", "setsockopt", "socket", "strlcpy", "write",
+            "_NSGetArgc", "_NSGetArgv", "_NSGetExecutablePath", "access", "clock_gettime_nsec_np",
+            "close", "connect", "execv", "fcntl", "localtime_r", "memcpy", "poll", "read",
+            "setsockopt", "socket", "strlcpy", "write",
         ]
     }
 }

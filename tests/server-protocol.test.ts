@@ -196,15 +196,26 @@ test("a notification, an empty line and an answer to nothing get no answer", asy
 });
 
 test("several messages in a list get their answers in a list", async () => {
+  fakeReader("calendar", { "/v1/calendars": example("calendars") });
   expect(
     JSON.parse(
       await answer(
-        '[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":2,"method":"ping"}]',
+        '[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_calendars","arguments":{}}},{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_reminders","arguments":{}}}]',
       ),
     ),
-  ).toEqual([
+  ).toMatchObject([
     { jsonrpc: "2.0", id: 1, result: {} },
-    { jsonrpc: "2.0", id: 2, result: {} },
+    { jsonrpc: "2.0", id: 3, result: { isError: true } },
+    {
+      jsonrpc: "2.0",
+      id: 2,
+      result: {
+        isError: false,
+        structuredContent: {
+          calendars: [{ id: "calendar-1", name: "Work", account: "iCloud" }],
+        },
+      },
+    },
   ]);
 });
 
@@ -295,6 +306,34 @@ test("a slow reader holds up no other", async () => {
   resolve();
   await server.until("iCloud");
   expect((await server.end()).code).toBe(0);
+});
+
+test("a cancelled call stops waiting on the reader", async () => {
+  for (const folder of [paths().run, paths().bin]) {
+    fs.mkdirSync(folder, { recursive: true });
+  }
+  fs.writeFileSync(paths().binary("calendar"), "made up");
+  const closed = Promise.withResolvers<void>();
+  const connected = Promise.withResolvers<void>();
+  listeners.push(
+    Bun.listen({
+      unix: paths().socket("calendar"),
+      socket: {
+        data: () => connected.resolve(),
+        close: () => closed.resolve(),
+      },
+    }),
+  );
+  const server = startServer();
+  await server.write(messages(tool("list_calendars")));
+  await connected.promise;
+  await server.write(
+    `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } })}\n`,
+  );
+  await closed.promise;
+  const ended = await server.end();
+  expect(ended.code).toBe(0);
+  expect(byId(ended.out).has(1)).toBe(false);
 });
 
 const listeners: Array<{ stop: (now: boolean) => void }> = [];

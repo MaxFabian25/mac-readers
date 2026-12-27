@@ -908,8 +908,8 @@ const PLANTS: ReadonlyArray<Plant> = [
   plant(
     "the server waits until the reader closes the connection",
     "blood/server/ask.blood",
-    "while Reply.from(heard.view_of()) is .None && read_part",
-    "while read_part",
+    "    if Reply.from(conn.heard.view_of()) is .Some(_) {\n",
+    "    if !more && Reply.from(conn.heard.view_of()) is .Some(_) {\n",
     served(
       "a whole reply is enough, also when the reader keeps the connection open",
       "server-protocol",
@@ -918,8 +918,8 @@ const PLANTS: ReadonlyArray<Plant> = [
   plant(
     "a silent reader holds an agent up for good",
     "blood/server/ask.blood",
-    "for name in [0x1005i32, 0x1006]",
-    "for name in [0x1005i32]",
+    "let until = now() + readers.patience.to_u64() * 1_000_000_000",
+    "let until = now() + readers.patience.to_u64() * 60_000_000_000",
     rehearsed(
       "server-protocol",
       "a silent reader is a failure once the server has waited long enough",
@@ -928,9 +928,16 @@ const PLANTS: ReadonlyArray<Plant> = [
   plant(
     "a slow reader holds up the others",
     "blood/server/serve.blood",
-    "WORKERS: u64 = 64",
-    "WORKERS: u64 = 8",
+    "MOST_FLIGHTS: u64 = 128",
+    "MOST_FLIGHTS: u64 = 8",
     served("a slow reader holds up no other", "server-protocol"),
+  ),
+  plant(
+    "a cancelled call keeps waiting on the reader",
+    "blood/server/serve.blood",
+    'if method == "notifications/cancelled" {',
+    "if false {",
+    served("a cancelled call stops waiting on the reader", "server-protocol"),
   ),
   plant(
     "a message in another form than JSON-RPC 2.0 gets an answer",
