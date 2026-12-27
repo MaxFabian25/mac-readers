@@ -320,7 +320,7 @@ describe("Calendar", () => {
         status,
         body.events?.map(({ id }) => id),
         body.eventsWithoutDate,
-      ]).toEqual([200, ids, count]);
+      ]).toEqual([200, [...ids], count]);
     }
   });
 
