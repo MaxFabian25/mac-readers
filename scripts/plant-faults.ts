@@ -617,6 +617,11 @@ const PLANTS: ReadonlyArray<Plant> = [
       "(?2 OR (COALESCE",
       "(1 OR (COALESCE",
     ],
+    [
+      "the count gives away a blocked conversation",
+      " AND COALESCE(c.is_blackholed, 0) = 0))\n        AND NOT EXISTS",
+      "))\n        AND NOT EXISTS",
+    ],
   ].map(([label = "", from = "", to = ""]) =>
     plant(
       label,
@@ -1066,8 +1071,8 @@ const PLANTS: ReadonlyArray<Plant> = [
     [
       "blocked people are listed unasked",
       "blood/messages/sql.blood",
-      " AND COALESCE(c.is_blackholed, 0) = 0))",
-      "))",
+      " AND COALESCE(c.is_blackholed, 0) = 0))\n    ORDER BY",
+      "))\n    ORDER BY",
     ],
     [
       "a filtered conversation is read by a guessed id",

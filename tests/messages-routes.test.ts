@@ -183,9 +183,12 @@ describe("what is served", () => {
     file.add({ id: 1, chat: 1 });
     file.add({ id: 2, chat: 1, date: null });
     file.add({ id: 3, chat: 1, date: null, read: true });
-    // The only text of its conversation, and one that the list leaves out.
+    // The only text of its conversation, and two that the list leaves out: one
+    // from an unknown sender and one from a blocked one.
     file.add({ id: 4, chat: 5, date: null, from: 4 });
     file.add({ id: 5, chat: 2, date: null, from: 2 });
+    file.chat(6, { blocked: true });
+    file.add({ id: 9, chat: 6, date: null });
     // None of these is a text, whatever its date.
     file.add({ id: 6, chat: 1, date: null, associated: 2000 });
     file.add({ id: 7, chat: 1, date: null, itemType: 1 });
@@ -211,7 +214,7 @@ describe("what is served", () => {
       textsWithoutDate: 3,
     });
     const all = await reply("/v1/conversations?filtered=true");
-    expect(all.body.textsWithoutDate).toBe(4);
+    expect(all.body.textsWithoutDate).toBe(5);
   });
 
   // What SQLite keeps as text there is no time that the reader knows, so it says
