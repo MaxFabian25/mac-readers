@@ -71,7 +71,7 @@ The compiler of the readers doesn't support Intel Macs or macOS 14. The last ver
 | Tool                 | Reader    | What the agent gets                                                                                              |
 | -------------------- | --------- | ---------------------------------------------------------------------------------------------------------------- |
 | `list_calendars`     | Calendar  | The name and account of each calendar                                                                            |
-| `read_events`        | Calendar  | The title, time, calendar, status and location of each event in up to 62 days                                    |
+| `read_events`        | Calendar  | The title, time, calendar, status and location of each event in up to 64 days                                    |
 | `list_reminders`     | Reminders | The title, list, due date, priority and notes of each open reminder                                              |
 | `find_contact_names` | Contacts  | The name for up to 50 phone numbers or email addresses that the agent already has                                |
 | `list_conversations` | Messages  | Who is in each conversation, when the last text came and how many are unread                                     |
@@ -89,7 +89,7 @@ To offer an agent fewer readers than you installed, name them after `mcp`, for e
 - It sees no texts that Messages sorted out as unknown senders or junk, and none from blocked people, unless it asks for them. From macOS 26, Messages sorts out unknown senders while you have "Screen unknown senders" switched on. On an older version, or with the setting off, expect a stranger's text to come back like any other.
 - It doesn't see texts that look like they hold a login code. The filter misses some, as the known limits below say.
 
-Any program that runs under your own account on the Mac can ask the readers the same questions. Read [SECURITY.md](SECURITY.md) before you install the Messages reader.
+Any program that runs under your own account on the Mac can ask the readers the same questions, and some that no tool asks. The Messages reader then also gives the texts in Recently Deleted, up to 20,000 characters of a long text, and which texts reached the Mac since a given time. The start of [its routes](blood/messages/routes.blood) lists what a program can ask. Read [SECURITY.md](SECURITY.md) before you install the Messages reader.
 
 ## Known limits
 

@@ -1,12 +1,15 @@
-/// The Messages reader's routes: `GET /v1/health`,
-/// `/v1/conversations?[since=ISO][&cursor=C][&limit=N][&filtered=true]` and
-/// `/v1/texts?conversation=ID[&since=ISO][&cursor=C][&limit=N][&filtered=true]`. Every query
-/// value is checked before anything is read.
+/// The Messages reader's routes, which are all `GET`. Every query value is checked before
+/// anything is read.
+///
+/// - `/v1/health`
+/// - `/v1/conversations?[since=ISO][&cursor=C][&limit=N][&filtered=true]`
+/// - `/v1/texts?conversation=ID[&since=ISO][&until=ISO][&cursor=C][&limit=N][&filtered=true][&deleted=true][&characters=N]`
+/// - `/v1/arrivals?since=ISO[&until=ISO][&filtered=true]`, for a program that looks for new texts
 namespace messages
 
 pub const READER: str = "messages"
 
-pub fn routes() -> Vec<str> { ["/v1/health", "/v1/conversations", "/v1/texts"] }
+pub fn routes() -> Vec<str> { ["/v1/health", "/v1/conversations", "/v1/texts", "/v1/arrivals"] }
 
 /// The most conversations that one reply holds, and the default `limit`.
 priv const MAX_CONVERSATIONS: u64 = 50
@@ -14,13 +17,18 @@ priv const MAX_CONVERSATIONS: u64 = 50
 priv const MAX_TEXTS: u64 = 200
 /// The texts that one reply holds when the request names no `limit`.
 priv const DEFAULT_TEXTS: u64 = 100
+/// The longest text that a request can ask for, in characters.
+priv const MAX_CHARACTERS: i64 = 20_000
+/// The longest text served when the request names no `characters`.
+priv const DEFAULT_CHARACTERS: i64 = 4_000
 
 pub service Source {
     /// Whether the texts can be read, without giving any of them.
     fn check() fails { Failed };
     fn conversations(page: Page, filtered: bool) -> Listed fails { Failed };
     /// Nothing when no conversation has this id.
-    fn thread(conversation: i64, page: Page) -> Option<Thread> fails { Failed };
+    fn thread(conversation: i64, page: Page, deleted: bool) -> Option<Thread> fails { Failed };
+    fn arrivals(since: i64, until: Option<i64>, filtered: bool) -> Arrived fails { Failed };
 }
 
 @derive(std.Json)
@@ -39,8 +47,16 @@ priv struct TextList {
     next: Option<str>
 }
 
-/// The still-encoded values of a query string.
-priv struct Query { since: Option<str>, cursor: Option<str>, limit: Option<str>, filtered: Option<str>, conversation: Option<str> }
+/// All arrivals of the asked time in one reply, so that they are from one moment.
+@derive(std.Json)
+priv struct ArrivalList {
+    @std.Json(rename_all: "camelCase") version: u32, arrivals: Vec<Arrival>
+    /// As in [[ConversationList]].
+    texts_without_date: i64
+}
+
+/// The names and the still-encoded values of a query string.
+priv struct Query { given: Vec<(str, str)> }
 
 priv fn Query.parse(query: str, names: Vec<str>) -> Query fails { service.Refused } {
     let given = service.pairs(query)
@@ -49,12 +65,32 @@ priv fn Query.parse(query: str, names: Vec<str>) -> Query fails { service.Refuse
         if !names.contains(key) { fail service.Refused { detail: "query parameter `$key` is not accepted here" } }
         for j in 0..i { if given[j].0 == key { fail service.Refused { detail: "query parameter `$key` appears more than once" } } }
     }
-    Query { since: value(given, "since"), cursor: value(given, "cursor"), limit: value(given, "limit"), filtered: value(given, "filtered"), conversation: value(given, "conversation") }
+    Query { given }
 }
 
-priv fn value(given: Vec<(str, str)>, name: str) -> Option<str> {
-    for (key, value) in given { if key == name { return .Some(value.clone()) } }
+priv fn Query.value(query: Query, name: str) -> Option<str> {
+    for (key, value) in query.given { if key == name { return .Some(value.clone()) } }
     .None
+}
+
+/// False when the request doesn't name it.
+priv fn Query.flag(query: Query, name: str) -> bool fails { service.Refused } {
+    match query.value(name) ?? "false" { "true" => true, "false" => false, _ => fail service.Refused { detail: "`$name` must be true or false" } }
+}
+
+priv fn Query.time(query: Query, name: str) -> Option<i64> fails { service.Refused } {
+    let .Some(given) = query.value(name) else { return .None }
+    let time: Option<i64> = match service.percent_decode(given) { .Some(text) => since_of(text), .None => .None }
+    if time is .None { fail service.Refused { detail: "`$name` must be an RFC 3339 timestamp with an offset, such as 2026-12-10T00:00:00Z" } }
+    time
+}
+
+/// Two times of which the later one ends the time to read, and isn't in it.
+priv fn Query.span(query: Query) -> (Option<i64>, Option<i64>) fails { service.Refused } {
+    let since = query.time("since")?
+    let until = query.time("until")?
+    if until is .Some(end) { if end <= (since ?? -1) { fail service.Refused { detail: "`until` must be after `since`" } } }
+    (since, until)
 }
 
 /// `text` as a number, if it is 1 to `most` digits and nothing else, and fits.
@@ -73,24 +109,22 @@ priv fn Cursor.parse(text: str) -> Option<Cursor> {
 /// The page to read, which asks for one row more than the limit to see whether another page
 /// follows.
 priv fn Query.page(query: Query, max: u64, by_default: u64) -> Page fails { service.Refused } {
-    let since: Option<i64> = .None
-    if query.since is .Some(given) {
-        since = match service.percent_decode(given) { .Some(text) => since_of(text), .None => .None }
-        if since is .None { fail service.Refused { detail: "`since` must be an RFC 3339 timestamp with an offset, such as 2026-12-10T00:00:00Z" } }
-    }
     let after: Option<Cursor> = .None
-    if query.cursor is .Some(given) {
+    if query.value("cursor") is .Some(given) {
         after = Cursor.parse(given)
         if after is .None { fail service.Refused { detail: "`cursor` must be the `next` value of an earlier reply" } }
     }
-    let limit = by_default.to_i64()
-    if query.limit is .Some(given) { limit = number(given, given.len()) ?? 0 }
-    if limit < 1 || limit > max.to_i64() { fail service.Refused { detail: "`limit` must be a whole number from 1 to $max" } }
-    Page { since, after, take: limit.to_u64() + 1 }
+    let limit = query.whole("limit", max.to_i64(), by_default.to_i64())?
+    let (since, until) = query.span()?
+    Page { since, until, after, take: limit + 1 }
 }
 
-priv fn Query.wants_filtered(query: Query) -> bool fails { service.Refused } {
-    match query.filtered ?? "false" { "true" => true, "false" => false, _ => fail service.Refused { detail: "`filtered` must be true or false" } }
+/// A number from 1 to `max`.
+priv fn Query.whole(query: Query, name: str, max: i64, by_default: i64) -> u64 fails { service.Refused } {
+    let .Some(given) = query.value(name) else { return by_default.to_u64() }
+    let found = number(given, given.len()) ?? 0
+    if found < 1 || found > max { fail service.Refused { detail: "`$name` must be a whole number from 1 to $max" } }
+    found.to_u64()
 }
 
 /// The cursor after a full page, of which `last` is the last row.
@@ -99,7 +133,7 @@ priv fn next(is_more: bool, last: Cursor) -> Option<str> { if is_more { .Some("$
 priv fn conversation_list(given: str) -> service.Reply needs { Source } fails { Failed, service.Refused } {
     let query = Query.parse(given,["since", "cursor", "limit", "filtered"])?
     let page = query.page(MAX_CONVERSATIONS, MAX_CONVERSATIONS)?
-    let Listed { conversations: rows, undated } = Source.conversations(page, query.wants_filtered()?)?
+    let Listed { conversations: rows, undated } = Source.conversations(page, query.flag("filtered")?)?
     let is_more = rows.len() == page.take
     let last = Cursor { at: 0, id: 0 }
     let conversations: Vec<Conversation> = []
@@ -112,11 +146,13 @@ priv fn conversation_list(given: str) -> service.Reply needs { Source } fails { 
 }
 
 priv fn text_list(given: str) -> service.Reply needs { Source } fails { Failed, service.Refused } {
-    let query = Query.parse(given,["conversation", "since", "cursor", "limit", "filtered"])?
+    let query = Query.parse(given,["conversation", "since", "until", "cursor", "limit", "filtered", "deleted", "characters"])?
     let page = query.page(MAX_TEXTS, DEFAULT_TEXTS)?
-    let .Some(conversation) = number(query.conversation ?? "", 10) else { fail service.Refused { detail: "`conversation` must be a conversation id of 1 to 10 digits" } }
-    let filtered = query.wants_filtered()?
-    let .Some(thread) = Source.thread(conversation, page)? else { return service.Reply.failure(404, "notFound", "no conversation has this id") }
+    let .Some(conversation) = number(query.value("conversation") ?? "", 10) else { fail service.Refused { detail: "`conversation` must be a conversation id of 1 to 10 digits" } }
+    let filtered = query.flag("filtered")?
+    let deleted = query.flag("deleted")?
+    let characters = query.whole("characters", MAX_CHARACTERS, DEFAULT_CHARACTERS)?
+    let .Some(thread) = Source.thread(conversation, page, deleted)? else { return service.Reply.failure(404, "notFound", "no conversation has this id") }
     // Ids are small numbers, so an agent could guess one that the list of conversations left out.
     if thread.filtered && !filtered {
         return service.Reply.failure(403, "filtered", "this conversation is with an unknown sender, junk or blocked, and is read only if you ask for filtered conversations")
@@ -128,9 +164,17 @@ priv fn text_list(given: str) -> service.Reply needs { Source } fails { Failed, 
     for row in move rows {
         if texts.len() + 1 == page.take { break }
         last = Cursor { at: row.at, id: row.id }
-        texts.push((move row).served(participants)?)
+        texts.push((move row).served(participants, characters)?)
     }
     service.Reply.ok(TextList { version: service.API_VERSION, conversation, texts, texts_without_date: undated, next: next(is_more, last) })
+}
+
+priv fn arrival_list(given: str) -> service.Reply needs { Source } fails { Failed, service.Refused } {
+    let query = Query.parse(given,["since", "until", "filtered"])?
+    let (since, until) = query.span()?
+    let .Some(since) = since else { fail service.Refused { detail: "query parameter `since` is required" } }
+    let Arrived { arrivals, undated } = Source.arrivals(since, until, query.flag("filtered")?)?
+    service.Reply.ok(ArrivalList { version: service.API_VERSION, arrivals, texts_without_date: undated })
 }
 
 priv fn health() -> service.Reply needs { Source } fails { Failed } {
@@ -148,7 +192,8 @@ pub fn route(request: service.Request) -> service.Reply needs { Source } {
     try {
         if path == "/v1/health" { health()? }
         else if path == "/v1/conversations" { conversation_list(request.query())? }
-        else { text_list(request.query())? }
+        else if path == "/v1/texts" { text_list(request.query())? }
+        else { arrival_list(request.query())? }
     } catch {
         Failed.Denied => service.Reply.no_access("Messages", .Denied)
         Failed.SchemaChanged { detail } => service.Reply.failure(500, "schemaChanged", "this macOS version's chat.db lacks a table or column the reader needs: $detail")

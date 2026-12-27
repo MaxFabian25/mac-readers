@@ -4,15 +4,17 @@ namespace calendar
 
 pub const READER: str = "calendar"
 
-priv const MAX_DAYS: i64 = 62
+/// Two months, and a day more on each side for a caller in another time zone than the Mac,
+/// because an all-day event starts at the Mac's midnight.
+priv const MAX_DAYS: i64 = 64
 
 pub fn routes() -> Vec<str> { ["/v1/health", "/v1/calendars", "/v1/events"] }
 
 pub service Source {
     fn access() -> service.Access;
     fn calendars() -> Vec<Calendar> fails { apple.Nothing };
-    /// Every occurrence that overlaps `from` to `to`, in seconds since 1970.
-    fn events(from: f64, to: f64) -> Vec<RawEvent> fails { apple.Nothing };
+    /// Every occurrence that overlaps `from` to `to`, in seconds since 1970, and every calendar.
+    fn events(from: f64, to: f64) -> Found fails { apple.Nothing };
 }
 
 /// How many seconds this Mac's clocks are ahead of UTC at `unix`.
@@ -22,7 +24,14 @@ pub service MacZone { fn offset(unix: f64) -> i64; }
 priv struct CalendarList { version: u32, calendars: Vec<Calendar> }
 
 @derive(std.Json)
-priv struct EventList { version: u32, from: str, to: str, events: Vec<Event> }
+priv struct EventList {
+    @std.Json(rename_all: "camelCase") version: u32, from: str, to: str
+    /// Every calendar, read together with the events.
+    calendars: Vec<Calendar>
+    events: Vec<Event>
+    /// Events that are left out, because their dates cannot be written.
+    events_without_date: i64
+}
 
 /// Calendar gives an empty list when its service does not answer. A Mac that may be read
 /// has at least one calendar, so none at all is a failure.
@@ -49,13 +58,18 @@ priv fn window(query: str) -> (service.Instant, service.Instant) fails { service
 
 priv fn events(query: str) -> service.Reply needs { Source, MacZone } fails { apple.Nothing, service.Refused } {
     let (from, to) = window(query)?
-    let found = Source.events(from.unix(), to.unix())?
+    let Found { calendars, events: found } = Source.events(from.unix(), to.unix())?
+    if calendars.is_empty() { return no_calendars() }
     // Before the times are text, because an all-day event then has only a day.
     found.sort_by { a, b => a.start_unix.cmp(b.start_unix) }
     let events: Vec<Event> = []
-    for raw in move found { if (move raw).served() is .Some(event) { events.push(event) } }
-    if events.is_empty() && Source.calendars()?.is_empty() { return no_calendars() }
-    service.Reply.ok(EventList { version: service.API_VERSION, from: from.iso(), to: to.iso(), events })
+    let undated: i64 = 0
+    for raw in move found {
+        if !(raw.status is .Cancelled) {
+            match (move raw).served() { .Some(event) => events.push(event), .None => { undated += 1 } }
+        }
+    }
+    service.Reply.ok(EventList { version: service.API_VERSION, from: from.iso(), to: to.iso(), calendars, events, events_without_date: undated })
 }
 
 pub fn route(request: service.Request) -> service.Reply needs { Source, MacZone } {

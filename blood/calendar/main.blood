@@ -3,7 +3,7 @@ namespace calendar
 layer ThisMac: Source needs { EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } {
     fn access() -> service.Access { calendar.access() }
     fn calendars() -> Vec<Calendar> fails { apple.Nothing } { read_calendars()? }
-    fn events(from: f64, to: f64) -> Vec<RawEvent> fails { apple.Nothing } { read_events(from, to)? }
+    fn events(from: f64, to: f64) -> Found fails { apple.Nothing } { read_events(from, to)? }
 }
 
 layer SystemZone: MacZone needs { apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } {

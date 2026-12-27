@@ -2,9 +2,6 @@
 /// Codes are removed from a text before it is cut.
 namespace messages
 
-/// The longest text served, in characters. A longer one is cut and marked `truncated`.
-priv const MAX_TEXT_CHARACTERS: u64 = 4000
-
 @derive(std.Json)
 pub struct Conversation {
     @std.Json(rename_all: "camelCase") pub id: i64, pub is_group: bool, pub list: str, pub blocked: bool, pub group_name: Option<str>
@@ -17,13 +14,32 @@ pub struct Conversation {
 
 @derive(std.Json)
 pub struct Text {
-    @std.Json(rename_all: "camelCase") pub id: i64, pub sent_at: str, pub from_me: bool
+    @std.Json(rename_all: "camelCase") pub id: i64
+    /// What Messages itself calls the text. It stays the same when Messages starts a new
+    /// database, where another text can get this one's `id`.
+    pub guid: Option<str>
+    pub sent_at: str, pub from_me: bool
     /// The sender's address, or null for a text that the user sent.
     pub sender: Option<str>, pub service: str
     /// Whether the user has read it, or null for a text that the user sent.
     pub is_read: Option<bool>
     /// Null when `text_status` is not `text`.
-    pub text: Option<str>, pub text_status: str, pub truncated: bool, pub attachments: Vec<Attachment>
+    pub text: Option<str>, pub text_status: str, pub truncated: bool
+    /// Whether it is in Recently Deleted.
+    pub deleted: bool
+    pub attachments: Vec<Attachment>
+}
+
+/// A text that reached this Mac, without who sent it or what it says.
+@derive(std.Json)
+pub struct Arrival {
+    @std.Json(rename_all: "camelCase") pub id: i64, pub guid: Option<str>
+    pub conversation: i64, pub is_group: bool, pub list: str, pub blocked: bool
+    pub sent_at: str, pub from_me: bool
+    /// Whether the user sent a text to this conversation after it.
+    pub answered: bool
+    /// What a [[Text]] says about it, or null for a text that the user sent.
+    pub text_status: Option<str>
 }
 
 /// Which list Messages shows a conversation in, from `chat.is_filtered`.
@@ -44,10 +60,10 @@ pub fn RawConversation.served(move raw: RawConversation) -> Conversation fails {
     }
 }
 
-/// The first characters of `text`, and whether that leaves something out.
-priv fn cut(text: str) -> (str, bool) {
+/// The first `characters` of `text`, and whether that leaves something out.
+priv fn cut(text: str, characters: u64) -> (str, bool) {
     let at: u64 = 0
-    for _ in 0..MAX_TEXT_CHARACTERS {
+    for _ in 0..characters {
         if at >= text.len() { return (text.clone(), false) }
         at = at + std.text.decode_char(text, at).len
     }
@@ -55,17 +71,29 @@ priv fn cut(text: str) -> (str, bool) {
 }
 
 /// `participants` are the conversation's other participants. The rule for codes depends on who
-/// wrote the text.
-pub fn RawText.served(move raw: RawText, participants: Vec<str>) -> Text fails { Failed } {
-    let RawText { id, at, from_me, sender, service: name, is_read, text, body, attachments } = move raw
+/// wrote the text. One longer than `characters` is cut and marked `truncated`.
+pub fn RawText.served(move raw: RawText, participants: Vec<str>, characters: u64) -> Text fails { Failed } {
+    let RawText { id, guid, at, from_me, sender, service: name, is_read, text, body, deleted, attachments } = move raw
     let writer: Writer = if from_me { .User { to: participants.clone() } } else { .Other { from: sender.clone() } }
     let (text, text_status, truncated) = match read(text, body, writer) {
-        .Text { text } => { let (served, truncated) = cut(text); (Option<str>.Some(served), "text", truncated) }
+        .Text { text } => { let (served, truncated) = cut(text, characters); (Option<str>.Some(served), "text", truncated) }
         .Code => (Option<str>.None, "codeRemoved", false)
         .Unreadable => (Option<str>.None, "unreadable", false)
     }
     Text {
-        id, sent_at: iso(at)?, from_me, sender: if from_me { .None } else { sender }, service: service_of(name)
-        is_read: if from_me { .None } else { .Some(is_read) }, text, text_status, truncated, attachments
+        id, guid, sent_at: iso(at)?, from_me, sender: if from_me { .None } else { sender }, service: service_of(name)
+        is_read: if from_me { .None } else { .Some(is_read) }, text, text_status, truncated, deleted, attachments
+    }
+}
+
+pub fn RawArrival.served(move raw: RawArrival) -> Arrival fails { Failed } {
+    let RawArrival { id, guid, conversation, people, list, blocked, at, from_me, answered, sender, text, body } = move raw
+    let status: Option<str> = .None
+    if !from_me {
+        status = .Some(match read(text, body, .Other { from: sender }) { .Text { .. } => "text", .Code => "codeRemoved", .Unreadable => "unreadable" })
+    }
+    Arrival {
+        id, guid, conversation, is_group: people > 1, list: list_of(list), blocked: (blocked ?? 0) == 1
+        sent_at: iso(at)?, from_me, answered, text_status: status
     }
 }

@@ -37,7 +37,7 @@ Each reader listens on a Unix socket, which is a file that only programs on the 
 
 Any program that runs under your account can connect, and macOS doesn't ask you about it. Without mac-readers, macOS stops a program from reading your messages until you give it Full Disk Access. With the Messages reader installed, any program of yours can get your texts by asking the reader for them.
 
-That program can't get more than the tools return, as long as System Integrity Protection is on, which the next section explains. The Messages reader holds Full Disk Access, but before it answers its first request it gives up every file except the Messages database.
+That program can't get more than the readers' routes give, as long as System Integrity Protection is on, which the next section explains. Those of the Messages reader give more than its tools do. They include the texts in Recently Deleted, up to 20,000 characters of a long text, and which texts reached the Mac since a given time. A login code is left out there too, as far as the filter catches it. The Messages reader holds Full Disk Access, but before it answers its first request it gives up every file except the Messages database.
 
 ### A program takes a reader's place
 

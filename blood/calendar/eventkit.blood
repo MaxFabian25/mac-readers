@@ -103,7 +103,7 @@ priv fn read_event(event: objc.Id<EventRef>) -> RawEvent needs { EventKit, apple
         all_day: EventKit.all_day(event)
         time_zone
         status: if status == 2 { .Tentative } else if status == 3 { .Cancelled } else { .Confirmed }
-        free: EventKit.availability(event) == 1
+        availability: availability_of(EventKit.availability(event))
         location: apple.optional_text(move EventKit.location(event))?
     }
 }
@@ -149,10 +149,11 @@ pub fn read_calendars() -> Vec<Calendar> needs { EventKit, apple.Foundation, obj
     })
 }
 
-pub fn read_events(from: f64, to: f64) -> Vec<RawEvent> needs { EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } fails { apple.Nothing } {
+/// The events with every calendar of the same store, so that no event is in an unknown one.
+pub fn read_events(from: f64, to: f64) -> Found needs { EventKit, apple.Foundation, objc.AutoreleasePool, objc.ObjcArc } fails { apple.Nothing } {
     objc.with_autorelease_pool({ =>
         let store = EventKit.new_store(EventKit.store_class())
         defer objc.release(move store)
-        events_in(store, from, to)?
+        Found { calendars: calendars_in(store)?, events: events_in(store, from, to)? }
     })
 }

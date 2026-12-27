@@ -9,10 +9,10 @@ namespace messages
 @derive(Eq, Show, Copy)
 pub struct Cursor { pub at: i64, pub id: i64 }
 
-/// Which rows to read: at or after `since` and after `after`, at most `take`. Times are
-/// nanoseconds since 2001.
+/// Which rows to read: at or after `since`, before `until` and after `after`, at most `take`.
+/// Times are nanoseconds since 2001. Only texts have an `until`.
 @derive(Eq, Show, Copy)
-pub struct Page { pub since: Option<i64>, pub after: Option<Cursor>, pub take: u64 }
+pub struct Page { pub since: Option<i64>, pub until: Option<i64>, pub after: Option<Cursor>, pub take: u64 }
 
 /// A `chat` row with the counts that the statement joined to it.
 pub struct RawConversation {
@@ -27,9 +27,18 @@ pub struct Attachment { pub name: Option<str>, @std.Json(rename: "type") pub kin
 
 /// A `message` row that is a text.
 pub struct RawText {
-    pub id: i64, pub at: i64, pub from_me: bool, pub sender: Option<str>, pub service: Option<str>, pub is_read: bool
-    pub text: Option<Vec<u8>>, pub body: Option<Vec<u8>>, pub attachments: Vec<Attachment>
+    pub id: i64, pub guid: Option<str>, pub at: i64, pub from_me: bool, pub sender: Option<str>, pub service: Option<str>, pub is_read: bool
+    pub text: Option<Vec<u8>>, pub body: Option<Vec<u8>>, pub deleted: bool, pub attachments: Vec<Attachment>
 }
+
+/// A text in the order of arrival, with what the statement joined from its conversation.
+pub struct RawArrival {
+    pub id: i64, pub guid: Option<str>, pub conversation: i64, pub people: i64, pub list: Option<i64>, pub blocked: Option<i64>
+    pub at: i64, pub from_me: bool, pub answered: bool, pub sender: Option<str>, pub text: Option<Vec<u8>>, pub body: Option<Vec<u8>>
+}
+
+/// The texts of one time, in the order of arrival. `undated` is as in [[Listed]].
+pub struct Arrived { pub arrivals: Vec<Arrival>, pub undated: i64 }
 
 /// A page of conversations. `undated` counts the texts without a date in all conversations that
 /// the request may see, which no page shows.
@@ -68,7 +77,7 @@ pub fn limit(database: Database) needs { Sqlite, service.Mac } fails { Failed } 
     if !is_query_only(database)? { fail .Broken { detail: "query_only stayed off" } }
     if !is_in_utf8(database)? { fail .Broken { detail: "its texts are not in UTF-8" } }
     database.allow_only_reading()?
-    for statement in [PROBE, CONVERSATIONS, PARTICIPANTS, CONVERSATION, TEXTS, UNDATED, ATTACHMENTS] { database.run(statement, [])?.end() }
+    for statement in [PROBE, CONVERSATIONS, PARTICIPANTS, CONVERSATION, TEXTS, ARRIVALS, UNDATED, ATTACHMENTS] { database.run(statement, [])?.end() }
 }
 
 /// The caller must end it with [[Database.close]].
@@ -140,8 +149,8 @@ priv fn place(page: Page) -> (Option<i64>, Option<i64>) {
 }
 
 /// One conversation's participants and texts, newest first, or nothing when no conversation
-/// has this id.
-pub fn thread(path: str, conversation: i64, page: Page) -> Option<Thread> needs { Sqlite, service.Mac } fails { Failed } {
+/// has this id. `deleted` adds the texts in Recently Deleted.
+pub fn thread(path: str, conversation: i64, page: Page, deleted: bool) -> Option<Thread> needs { Sqlite, service.Mac } fails { Failed } {
     let database = opened(path)?
     defer database.close()
     let chat = database.run(CONVERSATION, [.Some(conversation)])?
@@ -149,15 +158,36 @@ pub fn thread(path: str, conversation: i64, page: Page) -> Option<Thread> needs 
     if !chat.next()? { return .None }
     let filtered = chat.integer(0)? != 0
     let (at, id) = place(page)
-    let rows = database.run(TEXTS, [.Some(conversation), page.since, at, id, .Some(page.take.to_i64())])?
+    let rows = database.run(TEXTS, [.Some(conversation), page.since, at, id, .Some(page.take.to_i64()), page.until, .Some(if deleted { 1 } else { 0 })])?
     defer rows.end()
     let texts: Vec<RawText> = []
     while rows.next()? {
         let id = rows.integer(0)?
         texts.push(RawText {
             id, at: rows.integer(1)?, from_me: (rows.integer_or_null(2)? ?? 0) != 0, sender: rows.text(3)?, service: rows.text(4)?
-            is_read: (rows.integer_or_null(5)? ?? 0) != 0, text: rows.bytes(6)?, body: rows.bytes(7)?, attachments: attachments(database, id)?
+            is_read: (rows.integer_or_null(5)? ?? 0) != 0, text: rows.bytes(6)?, body: rows.bytes(7)?, guid: rows.text(8)?, deleted: rows.integer(9)? != 0
+            attachments: attachments(database, id)?
         })
     }
     .Some(Thread { filtered, participants: participants(database, conversation)?, texts, undated: undated(database, .Some(conversation), true)? })
+}
+
+/// The texts of all conversations from `since` until before `until`, in the order in which they
+/// reached this Mac. `filtered` is as in [[conversations]].
+pub fn arrivals(path: str, since: i64, until: Option<i64>, filtered: bool) -> Arrived needs { Sqlite, service.Mac } fails { Failed } {
+    let database = opened(path)?
+    defer database.close()
+    let rows = database.run(ARRIVALS, [.Some(since), until, .Some(if filtered { 1 } else { 0 })])?
+    defer rows.end()
+    let found: Vec<Arrival> = []
+    while rows.next()? {
+        let raw = RawArrival {
+            id: rows.integer(0)?, guid: rows.text(1)?, conversation: rows.integer(2)?, people: rows.integer(3)?, list: rows.integer_or_null(4)?
+            blocked: rows.integer_or_null(5)?, at: rows.integer(6)?, from_me: rows.integer(7)? != 0, answered: rows.integer(8)? != 0
+            sender: rows.text(9)?, text: rows.bytes(10)?, body: rows.bytes(11)?
+        }
+        // Here and not later, so that the bodies of a long time are never all in memory.
+        found.push((move raw).served()?)
+    }
+    Arrived { arrivals: found, undated: undated(database, .None, filtered)? }
 }

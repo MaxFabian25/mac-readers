@@ -66,7 +66,7 @@ pub fn Reader.tools(reader: Reader) -> Vec<str> {
             }.json()
             Tool {
                 name: "read_events", title: "Read events"
-                description: "Read the calendar events from `from` to `to`, at most 62 days. `to` may be the same date as `from` for one day. Returns title, time, calendar and location of each, not its notes, guests or links. An all-day event has dates, of which `end` is its last day. Invitations the user declined are included."
+                description: "Read the calendar events from `from` to `to`, at most 64 days. `to` may be the same date as `from` for one day. Returns title, time, calendar and location of each, not its notes, guests or links. An all-day event has dates, of which `end` is its last day. Invitations the user declined are included."
                 input: object([("from", WHEN), ("to", WHEN)], ["from", "to"])
                 output: returns([("from", TEXT), ("to", TEXT), ("events", list(returns([
                     ("id", TEXT), ("calendarId", TEXT_OR_NULL), ("calendar", TEXT), ("title", TEXT), ("start", TEXT), ("end", TEXT), ("allDay", YES_OR_NO)

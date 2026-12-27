@@ -149,7 +149,7 @@ describe("Calendar", () => {
           end: seconds("2026-12-13T00:00:00+01:00"),
           allDay: true,
           status: "tentative",
-          free: true,
+          availability: 1,
           location: null,
         }),
       ],
@@ -307,16 +307,43 @@ describe("Calendar", () => {
     }
   });
 
-  test("leaves out a cancelled event and one without a real date", async () => {
-    expect(await served(event({ status: "cancelled" }))).toBeUndefined();
-    expect(await served(event({ start: 1e18 }))).toBeUndefined();
-    expect(await served(event({ start: -1e18 }))).toBeUndefined();
+  test("leaves out a cancelled event, and counts one without a real date", async () => {
+    for (const [events, ids, count] of [
+      [[event({ status: "cancelled" })], [], 0],
+      [[event({ status: "cancelled", start: 1e18 })], [], 0],
+      [[event({ start: 1e18 }), event({ id: "real" })], ["real"], 1],
+      [[event({ start: -1e18 }), event({ end: 1e18 })], [], 2],
+    ] as const) {
+      calendar.hold({ events });
+      const { status, body } = await calendar.get(WEEK);
+      expect([
+        status,
+        body.events?.map(({ id }) => id),
+        body.eventsWithoutDate,
+      ]).toEqual([200, ids, count]);
+    }
+  });
+
+  // EventKit has -1 for a calendar that can't say it, and 3 for out of office.
+  test("says how each event takes its time", async () => {
+    for (const [code, availability, busy] of [
+      [-1, "busy", true],
+      [0, "busy", true],
+      [1, "free", false],
+      [2, "tentative", true],
+      [3, "busy", true],
+    ] as const) {
+      expect(
+        await served(event({ availability: code })),
+        String(code),
+      ).toMatchObject({ status: "confirmed", availability, busy });
+    }
   });
 
   test("tells status, free time and a blank place apart", async () => {
     expect(
       await served(
-        event({ status: "tentative", free: true, location: " \u00a0" }),
+        event({ status: "tentative", availability: 1, location: " \u00a0" }),
       ),
     ).toMatchObject({ status: "tentative", busy: false, location: null });
     expect(await served(event({ status: "confirmed" }))).toMatchObject({
@@ -346,8 +373,8 @@ describe("Calendar", () => {
       [`from=${day}&to=${day}`, "`from` must be before `to`"],
       [`from=2026-12-11T00:00:00Z&to=${day}`, "`from` must be before `to`"],
       [
-        "from=2026-12-01T00:00:00Z&to=2027-02-01T00:00:01Z",
-        "the window is longer than 62 days",
+        "from=2026-12-01T00:00:00Z&to=2027-02-03T00:00:01Z",
+        "the window is longer than 64 days",
       ],
       [
         `from=${day}&from=${day}`,
@@ -388,12 +415,12 @@ describe("Calendar", () => {
     }
     expect(calendar.asked()).toEqual([]);
     const longest = await calendar.get(
-      "/v1/events?from=2026-12-01t00:00:00.5z&to=2027-02-01T01:30:00.5%2B01:30",
+      "/v1/events?from=2026-12-01t00:00:00.5z&to=2027-02-03T01:30:00.5%2B01:30",
     );
     expect([longest.status, longest.body.from, longest.body.to]).toEqual([
       200,
       "2026-12-01T00:00:00.500Z",
-      "2027-02-01T00:00:00.500Z",
+      "2027-02-03T00:00:00.500Z",
     ]);
   });
 });

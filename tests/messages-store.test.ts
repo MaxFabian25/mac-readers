@@ -58,6 +58,7 @@ describe("the statements", () => {
       statements.delete(name);
     }
     expect([...statements.keys()].sort()).toEqual([
+      "ARRIVALS",
       "ATTACHMENTS",
       "CONVERSATION",
       "CONVERSATIONS",
@@ -94,7 +95,7 @@ describe("the statements", () => {
   // The words of a request reach SQLite only as whole numbers.
   test("are all that the reader runs", () => {
     const sql = sourceOf("sql.blood").replace(/^\s*\/\/.*$/gm, "");
-    expect(sql.match(/\bconst\b/g)).toHaveLength(11);
+    expect(sql.match(/\bconst\b/g)).toHaveLength(12);
     expect(sql).not.toContain("$");
     expect(
       sources
@@ -115,6 +116,7 @@ describe("the statements", () => {
       "store.blood .do(PROBE",
       "store.blood .do(QUERY_ONLY_ON",
       "store.blood .do(TEMPORARY_IN_MEMORY",
+      "store.blood .run(ARRIVALS",
       "store.blood .run(ATTACHMENTS",
       "store.blood .run(CONVERSATION",
       "store.blood .run(CONVERSATIONS",
@@ -127,7 +129,7 @@ describe("the statements", () => {
       "store.blood .run(statement",
     ]);
     expect(sourceOf("store.blood")).toContain(
-      "for statement in [PROBE, CONVERSATIONS, PARTICIPANTS, CONVERSATION, TEXTS, UNDATED, ATTACHMENTS] {",
+      "for statement in [PROBE, CONVERSATIONS, PARTICIPANTS, CONVERSATION, TEXTS, ARRIVALS, UNDATED, ATTACHMENTS] {",
     );
   });
 });
@@ -174,6 +176,7 @@ describe("the database", () => {
     "/v1/health",
     "/v1/conversations",
     "/v1/texts?conversation=1",
+    "/v1/arrivals?since=2026-12-11T00:00:00Z",
   ] as const;
 
   /** Puts another database in the place of the one that is there. */

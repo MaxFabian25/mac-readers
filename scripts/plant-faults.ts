@@ -604,8 +604,8 @@ const PLANTS: ReadonlyArray<Plant> = [
   ...[
     [
       "a text without a date takes its whole conversation with it",
-      " = 0 AND m.date IS NOT NULL\n            AND NOT EXISTS (\n                SELECT 1 FROM chat_recoverable_message_join AS d\n                WHERE d.chat_id = ?1",
-      " = 0\n            AND NOT EXISTS (\n                SELECT 1 FROM chat_recoverable_message_join AS d\n                WHERE d.chat_id = ?1",
+      " = 0 AND m.date IS NOT NULL\n    ),\n    page AS (",
+      " = 0\n    ),\n    page AS (",
     ],
     [
       "a text without a date is left out and nobody says so",
@@ -881,7 +881,7 @@ const PLANTS: ReadonlyArray<Plant> = [
     ],
     [
       "calls the week free when Calendar does not answer",
-      "    if events.is_empty() && Source.calendars()?.is_empty() { return no_calendars() }\n",
+      "    if calendars.is_empty() { return no_calendars() }\n",
       "",
     ],
   ].map(([what = "", from = "", to = ""]) =>
@@ -895,6 +895,36 @@ const PLANTS: ReadonlyArray<Plant> = [
         "that does not answer is an error and not a free week",
       ),
     ),
+  ),
+  ...[
+    [
+      "an event without a real date is missing and nobody says so",
+      "undated += 1",
+      "undated += 0",
+    ],
+    [
+      "a cancelled event counts as one without a date",
+      "!(raw.status is .Cancelled)",
+      "true",
+    ],
+  ].map(([label = "", from = "", to = ""]) =>
+    plant(
+      label,
+      "blood/calendar/routes.blood",
+      from,
+      to,
+      rehearsed(
+        "readers-routes",
+        "leaves out a cancelled event, and counts one without a real date",
+      ),
+    ),
+  ),
+  plant(
+    "time that is only tentatively taken is called busy",
+    "blood/calendar/model.blood",
+    "else if code == 2 { .Tentative }",
+    "else if code == 9 { .Tentative }",
+    rehearsed("readers-routes", "says how each event takes its time"),
   ),
   plant(
     "the health check of Reminders only asks for the permission",
@@ -1065,14 +1095,20 @@ const PLANTS: ReadonlyArray<Plant> = [
     [
       "unknown senders are listed unasked",
       "blood/messages/routes.blood",
-      'query.filtered ?? "false"',
-      'query.filtered ?? "true"',
+      'query.value(name) ?? "false"',
+      'query.value(name) ?? "true"',
     ],
     [
       "blocked people are listed unasked",
       "blood/messages/sql.blood",
-      " AND COALESCE(c.is_blackholed, 0) = 0))\n    ORDER BY",
-      "))\n    ORDER BY",
+      " AND COALESCE(c.is_blackholed, 0) = 0))\n    ORDER BY newest",
+      "))\n    ORDER BY newest",
+    ],
+    [
+      "blocked people are among the arrivals unasked",
+      "blood/messages/sql.blood",
+      " AND COALESCE(c.is_blackholed, 0) = 0))\n    ORDER BY recent",
+      "))\n    ORDER BY recent",
     ],
     [
       "a filtered conversation is read by a guessed id",
@@ -1091,6 +1127,80 @@ const PLANTS: ReadonlyArray<Plant> = [
         "messages-routes",
       ),
     ),
+  ),
+  ...[
+    [
+      "recently deleted texts are read unasked",
+      "blood/messages/sql.blood",
+      "(?7 OR NOT deleted)",
+      "(1 OR NOT deleted)",
+      "recently deleted texts are left out and not counted",
+    ],
+    [
+      "a deleted text is not marked when it is asked for",
+      "blood/messages/store.blood",
+      "deleted: rows.integer(9)? != 0",
+      "deleted: rows.integer(9)? == 9",
+      "recently deleted texts are served on request, and marked",
+    ],
+    [
+      "a text at the end of the asked time is served",
+      "blood/messages/sql.blood",
+      "(?6 IS NULL OR at < ?6)",
+      "(?6 IS NULL OR at <= ?6)",
+      "since and until bound the texts",
+    ],
+    [
+      "an end before the start is an empty answer",
+      "blood/messages/routes.blood",
+      "if end <= (since ?? -1)",
+      "if end < -1",
+      "bad queries, before anything is read",
+    ],
+    [
+      "a longer text is cut as if nobody had asked for it",
+      "blood/messages/routes.blood",
+      'query.whole("characters", MAX_CHARACTERS, DEFAULT_CHARACTERS)?',
+      "4_000",
+      "a long text is cut at 4000 characters, or where the request says",
+    ],
+    ...[
+      [
+        "come in the order of their times",
+        "ORDER BY recent.id, recent.chat_id",
+        "ORDER BY recent.at, recent.chat_id",
+      ],
+      [
+        "never say that the user answered",
+        "(replies.at > recent.at OR",
+        "(0 OR",
+      ],
+      [
+        "miss an answer in the same moment",
+        "replies.at = recent.at AND replies.id > recent.id",
+        "0",
+      ],
+      [
+        "leave out an answer after the asked time",
+        "        FROM recent\n        WHERE from_me\n",
+        "        FROM recent\n        WHERE from_me AND (?2 IS NULL OR at < ?2)\n",
+      ],
+    ].map(([what = "", from = "", to = ""]) => [
+      `the arrivals ${what}`,
+      "blood/messages/sql.blood",
+      from,
+      to,
+      "arrivals come in the order in which they reached the Mac",
+    ]),
+    [
+      "the arrivals call a login code a text",
+      "blood/messages/model.blood",
+      '.Text { .. } => "text", .Code => "codeRemoved"',
+      '.Text { .. } => "text", .Code => "text"',
+      "arrivals come in the order in which they reached the Mac",
+    ],
+  ].map(([label = "", file = "", from = "", to = "", name = ""]) =>
+    plant(label, file, from, to, finished(name, "messages-routes")),
   ),
   ...[
     ["misses the word for a code in capitals", "text.lower()", "text.clone()"],
