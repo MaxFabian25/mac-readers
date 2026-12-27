@@ -1384,6 +1384,13 @@ const PLANTS: ReadonlyArray<Plant> = [
     "  yield* download(yield* compiler, args, cwd);\n",
     bun("blood", "the downloads use the user's proxy"),
   ),
+  plant(
+    "the build of a reader gets every setting of the user",
+    "src/blood.ts",
+    "extendEnv: false,",
+    "extendEnv: true,",
+    bun("install", BUILDS),
+  ),
   // Dates and installing again.
   plant(
     "a due date without a time starts at midnight somewhere else",

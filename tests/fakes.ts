@@ -117,8 +117,9 @@ const fakeLaunchd = Layer.succeed(Launchd, {
  * messages-reader.test.ts. */
 const fakeProtection = Layer.succeed(Protection, { check: () => Effect.void });
 
-/** Starts no program. It writes each command down in `ran` and lets it end
- * with the exit code that `codeOf` gives. */
+/** Starts no program. It writes each command down in `ran`, after the settings
+ * that it names and `extendEnv=true` when it also gets all of the user's, and
+ * lets it end with the exit code that `codeOf` gives. */
 export const fakeSpawner = (
   ran: Array<string>,
   codeOf: (words: ReadonlyArray<string>) => number = () => 0,
@@ -130,6 +131,7 @@ export const fakeSpawner = (
       Effect.sync(() => {
         const words = ChildProcess.isStandardCommand(command)
           ? [
+              ...(command.options.extendEnv === true ? ["extendEnv=true"] : []),
               ...Object.entries(command.options.env ?? {}).flatMap(
                 ([name, value]) =>
                   typeof value === "string" ? [`${name}=${value}`] : [],
