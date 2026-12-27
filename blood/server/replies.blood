@@ -52,11 +52,13 @@ pub struct Conversation<P> {
 }
 
 @derive(std.Json)
-pub struct Conversations { pub conversations: Vec<Conversation<str>>, pub next: OrNull<str> }
+pub struct Conversations {
+    @std.Json(rename_all: "camelCase") pub conversations: Vec<Conversation<str>>, pub texts_without_date: i64, pub next: OrNull<str>
+}
 
 @derive(std.Json)
 pub struct NamedConversations {
-    @std.Json(rename_all: "camelCase") pub conversations: Vec<Conversation<Name>>, pub contact_names: str, pub next: OrNull<str>
+    @std.Json(rename_all: "camelCase") pub conversations: Vec<Conversation<Name>>, pub texts_without_date: i64, pub contact_names: str, pub next: OrNull<str>
 }
 
 @derive(std.Json)
@@ -71,12 +73,14 @@ pub struct Text {
 }
 
 @derive(std.Json)
-pub struct Texts { pub conversation: i64, pub texts: Vec<Text>, pub next: OrNull<str> }
+pub struct Texts {
+    @std.Json(rename_all: "camelCase") pub conversation: i64, pub texts: Vec<Text>, pub texts_without_date: i64, pub next: OrNull<str>
+}
 
 @derive(std.Json)
 pub struct NamedText { @std.Json(flatten: true) pub text: Text, @std.Json(rename: "senderName") pub sender_name: OrNull<str> }
 
 @derive(std.Json)
 pub struct NamedTexts {
-    @std.Json(rename_all: "camelCase") pub conversation: i64, pub texts: Vec<NamedText>, pub contact_names: str, pub next: OrNull<str>
+    @std.Json(rename_all: "camelCase") pub conversation: i64, pub texts: Vec<NamedText>, pub texts_without_date: i64, pub contact_names: str, pub next: OrNull<str>
 }

@@ -31,9 +31,14 @@ pub struct RawText {
     pub text: Option<Vec<u8>>, pub body: Option<Vec<u8>>, pub attachments: Vec<Attachment>
 }
 
+/// A page of conversations. `undated` counts the texts without a date in all conversations that
+/// the request may see, which no page shows.
+pub struct Listed { pub conversations: Vec<RawConversation>, pub undated: i64 }
+
 /// One conversation's participants and a page of its texts. It is `filtered` when Messages
-/// keeps it out of its main list, or its sender is blocked.
-pub struct Thread { pub filtered: bool, pub participants: Vec<str>, pub texts: Vec<RawText> }
+/// keeps it out of its main list, or its sender is blocked. `undated` counts its texts without a
+/// date, which no page shows.
+pub struct Thread { pub filtered: bool, pub participants: Vec<str>, pub texts: Vec<RawText>, pub undated: i64 }
 
 /// Runs a statement to its end, and gives nothing of what it finds.
 priv fn Database.do(database: Database, statement: str) needs { Sqlite, service.Mac } fails { Failed } {
@@ -63,7 +68,7 @@ pub fn limit(database: Database) needs { Sqlite, service.Mac } fails { Failed } 
     if !is_query_only(database)? { fail .Broken { detail: "query_only stayed off" } }
     if !is_in_utf8(database)? { fail .Broken { detail: "its texts are not in UTF-8" } }
     database.allow_only_reading()?
-    for statement in [PROBE, CONVERSATIONS, PARTICIPANTS, CONVERSATION, TEXTS, ATTACHMENTS] { database.run(statement, [])?.end() }
+    for statement in [PROBE, CONVERSATIONS, PARTICIPANTS, CONVERSATION, TEXTS, UNDATED, ATTACHMENTS] { database.run(statement, [])?.end() }
 }
 
 /// The caller must end it with [[Database.close]].
@@ -103,9 +108,17 @@ priv fn attachments(database: Database, text: i64) -> Vec<Attachment> needs { Sq
     found
 }
 
+/// Texts without a date in one conversation, or in all.
+priv fn undated(database: Database, conversation: Option<i64>, filtered: bool) -> i64 needs { Sqlite, service.Mac } fails { Failed } {
+    let rows = database.run(UNDATED, [conversation, .Some(if filtered { 1 } else { 0 })])?
+    defer rows.end()
+    if !rows.next()? { fail .Broken { detail: "a count gave no row" } }
+    rows.integer(0)?
+}
+
 /// Conversations, newest text first. `filtered` adds the ones that Messages keeps out of its
 /// main list, and blocked ones.
-pub fn conversations(path: str, page: Page, filtered: bool) -> Vec<RawConversation> needs { Sqlite, service.Mac } fails { Failed } {
+pub fn conversations(path: str, page: Page, filtered: bool) -> Listed needs { Sqlite, service.Mac } fails { Failed } {
     let database = opened(path)?
     defer database.close()
     let (at, id) = place(page)
@@ -119,7 +132,7 @@ pub fn conversations(path: str, page: Page, filtered: bool) -> Vec<RawConversati
             at: rows.integer(5)?, service: rows.text(6)?, unread: rows.integer(7)?, participants: participants(database, id)?
         })
     }
-    found
+    Listed { conversations: found, undated: undated(database, .None, filtered)? }
 }
 
 priv fn place(page: Page) -> (Option<i64>, Option<i64>) {
@@ -146,5 +159,5 @@ pub fn thread(path: str, conversation: i64, page: Page) -> Option<Thread> needs 
             is_read: (rows.integer_or_null(5)? ?? 0) != 0, text: rows.bytes(6)?, body: rows.bytes(7)?, attachments: attachments(database, id)?
         })
     }
-    .Some(Thread { filtered, participants: participants(database, conversation)?, texts })
+    .Some(Thread { filtered, participants: participants(database, conversation)?, texts, undated: undated(database, .Some(conversation), true)? })
 }

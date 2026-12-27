@@ -20,7 +20,7 @@ Four read-only readers and the server that offers them to agents over MCP, all i
 ## Rules
 
 - A reader only reads. Each `package.blood`, `tests/blood-source.test.ts`, `tests/messages-store.test.ts` and `scripts/check-binaries.ts` list every call, statement, log line, dependency and permission. Add to a list only what reads.
-- The server gets everything from the readers. It opens no file, connects only to their sockets and writes only its answers.
+- The server gets everything from the readers. It opens no file of its own, connects only to their sockets and writes only its answers.
 - Nothing that was read goes into a log, an error message or a test. Test data is made up, with phone numbers from +1 202 555 0100 to 0199.
 - A failure never looks like an empty answer. Nil from an Apple framework is a failure.
 - Open a sandbox rule only for something that a reader needs, and show what stays closed with a test in `tests/readers-sandbox.test.ts`, or for Messages in `src/protection.ts`.

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
+import { dirname } from "node:path";
 import { ConfigProvider, Effect, FileSystem, Layer } from "effect";
 import {
   agentFile,
@@ -85,7 +86,7 @@ describe("build", () => {
       ),
     );
     const root = BUILT.replace("/target/mac-readers", "");
-    const blood = `${root}/target/blood`;
+    const blood = `${dirname(import.meta.dir)}/target/blood`;
     // These settings and no others, because Blood and Apple's compiler obey them.
     const fixed = `PATH=/usr/bin:/bin HOME=${blood}/home MACOSX_DEPLOYMENT_TARGET=15.0`;
     const program = `${blood}/${VERSION}/blood`;

@@ -3,7 +3,7 @@ namespace messages
 /// The database that Messages keeps, at the path `at`.
 layer ChatDb(at: str): Source needs { Sqlite, service.Mac } {
     fn check() fails { Failed } { check(at)? }
-    fn conversations(page: Page, filtered: bool) -> Vec<RawConversation> fails { Failed } { conversations(at, page, filtered)? }
+    fn conversations(page: Page, filtered: bool) -> Listed fails { Failed } { conversations(at, page, filtered)? }
     fn thread(conversation: i64, page: Page) -> Option<Thread> fails { Failed } { thread(at, conversation, page)? }
 }
 

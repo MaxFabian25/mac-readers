@@ -23,7 +23,7 @@ layer Events: calendar.Source needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
             let Event { id, calendarId, calendar, title, start, end, allDay, timeZone, status, free, location } = move event
             found.push(calendar.RawEvent {
                 id, calendar_id: calendarId, calendar, title, start_unix: start, end_unix: end, all_day: allDay, time_zone: timeZone
-                status: match status { "confirmed" => .Confirmed, "tentative" => .Tentative, "cancelled" => .Cancelled, _ => .Unset }
+                status: match status { "tentative" => .Tentative, "cancelled" => .Cancelled, _ => .Confirmed }
                 free, location
             })
         }

@@ -64,6 +64,7 @@ describe("the statements", () => {
       "PARTICIPANTS",
       "PROBE",
       "TEXTS",
+      "UNDATED",
     ]);
     // SQLite's own account of what a statement does. A transaction that writes
     // has a 1 in its second place.
@@ -93,7 +94,7 @@ describe("the statements", () => {
   // The words of a request reach SQLite only as whole numbers.
   test("are all that the reader runs", () => {
     const sql = sourceOf("sql.blood").replace(/^\s*\/\/.*$/gm, "");
-    expect(sql.match(/\bconst\b/g)).toHaveLength(10);
+    expect(sql.match(/\bconst\b/g)).toHaveLength(11);
     expect(sql).not.toContain("$");
     expect(
       sources
@@ -121,11 +122,12 @@ describe("the statements", () => {
       "store.blood .run(PARTICIPANTS",
       "store.blood .run(QUERY_ONLY",
       "store.blood .run(TEXTS",
+      "store.blood .run(UNDATED",
       "store.blood .run(statement",
       "store.blood .run(statement",
     ]);
     expect(sourceOf("store.blood")).toContain(
-      "for statement in [PROBE, CONVERSATIONS, PARTICIPANTS, CONVERSATION, TEXTS, ATTACHMENTS] {",
+      "for statement in [PROBE, CONVERSATIONS, PARTICIPANTS, CONVERSATION, TEXTS, UNDATED, ATTACHMENTS] {",
     );
   });
 });

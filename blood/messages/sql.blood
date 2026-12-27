@@ -4,7 +4,8 @@
 /// A text is a `message` row with `item_type` 0 and no `associated_message_type`, so reactions
 /// and group events are left out, and so is everything in Recently Deleted. `at` is a text's
 /// time in nanoseconds since 2001-01-01 UTC. Rows written before macOS 10.13 hold seconds,
-/// told apart at 1,000,000,000,000.
+/// told apart at 1,000,000,000,000. A text without a date has no place in the order, so it is
+/// left out and counted.
 ///
 /// A column of texts is read as the bytes that it is stored in, because a text may not be
 /// UTF-8. It is NULL for a number.
@@ -31,7 +32,7 @@ priv const CONVERSATIONS: str = """
             MAX(0, CASE WHEN m.date >= 1000000000000 THEN m.date ELSE m.date * 1000000000 END) AS at,
             m.service AS service, m.is_from_me AS from_me, m.is_read AS is_read
         FROM chat_message_join AS j JOIN message AS m ON m.ROWID = j.message_id
-        WHERE m.item_type = 0 AND COALESCE(m.associated_message_type, 0) = 0
+        WHERE m.item_type = 0 AND COALESCE(m.associated_message_type, 0) = 0 AND m.date IS NOT NULL
             AND NOT EXISTS (
                 SELECT 1 FROM chat_recoverable_message_join AS d
                 WHERE d.chat_id = j.chat_id AND d.message_id = j.message_id
@@ -93,7 +94,7 @@ priv const TEXTS: str = """
             m.is_from_me AS from_me, m.handle_id AS handle_id, m.service AS service,
             m.is_read AS is_read
         FROM chat_message_join AS j JOIN message AS m ON m.ROWID = j.message_id
-        WHERE j.chat_id = ?1 AND m.item_type = 0 AND COALESCE(m.associated_message_type, 0) = 0
+        WHERE j.chat_id = ?1 AND m.item_type = 0 AND COALESCE(m.associated_message_type, 0) = 0 AND m.date IS NOT NULL
             AND NOT EXISTS (
                 SELECT 1 FROM chat_recoverable_message_join AS d
                 WHERE d.chat_id = ?1 AND d.message_id = j.message_id
@@ -114,6 +115,23 @@ priv const TEXTS: str = """
     JOIN message AS m ON m.ROWID = page.id
     LEFT JOIN handle AS h ON h.ROWID = page.handle_id
     ORDER BY page.at DESC, page.id DESC
+    """
+
+/// How many texts the two statements above leave out because they have no date: in conversation
+/// `?1`, or in all when it is NULL. `?2` is whether to count those in the conversations that
+/// Messages keeps out of the main list, and in blocked ones.
+priv const UNDATED: str = """
+    SELECT COUNT(*) AS count
+    FROM message AS m
+    JOIN chat_message_join AS j ON j.message_id = m.ROWID
+    JOIN chat AS c ON c.ROWID = j.chat_id
+    WHERE m.date IS NULL AND m.item_type = 0 AND COALESCE(m.associated_message_type, 0) = 0
+        AND (?1 IS NULL OR j.chat_id = ?1)
+        AND (?2 OR (COALESCE(c.is_filtered, 0) = 0 AND COALESCE(c.is_blackholed, 0) = 0))
+        AND NOT EXISTS (
+            SELECT 1 FROM chat_recoverable_message_join AS d
+            WHERE d.chat_id = j.chat_id AND d.message_id = j.message_id
+        )
     """
 
 /// The name and type of each attachment of text `?1`.

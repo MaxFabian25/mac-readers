@@ -18,16 +18,26 @@ priv const DEFAULT_TEXTS: u64 = 100
 pub service Source {
     /// Whether the texts can be read, without giving any of them.
     fn check() fails { Failed };
-    fn conversations(page: Page, filtered: bool) -> Vec<RawConversation> fails { Failed };
+    fn conversations(page: Page, filtered: bool) -> Listed fails { Failed };
     /// Nothing when no conversation has this id.
     fn thread(conversation: i64, page: Page) -> Option<Thread> fails { Failed };
 }
 
 @derive(std.Json)
-priv struct ConversationList { version: u32, conversations: Vec<Conversation>, next: Option<str> }
+priv struct ConversationList {
+    @std.Json(rename_all: "camelCase") version: u32, conversations: Vec<Conversation>
+    /// Texts that are left out, because Messages stored no date for them.
+    texts_without_date: i64
+    next: Option<str>
+}
 
 @derive(std.Json)
-priv struct TextList { version: u32, conversation: i64, texts: Vec<Text>, next: Option<str> }
+priv struct TextList {
+    @std.Json(rename_all: "camelCase") version: u32, conversation: i64, texts: Vec<Text>
+    /// Texts of this conversation that are left out, because Messages stored no date for them.
+    texts_without_date: i64
+    next: Option<str>
+}
 
 /// The still-encoded values of a query string.
 priv struct Query { since: Option<str>, cursor: Option<str>, limit: Option<str>, filtered: Option<str>, conversation: Option<str> }
@@ -89,7 +99,7 @@ priv fn next(is_more: bool, last: Cursor) -> Option<str> { if is_more { .Some("$
 priv fn conversation_list(given: str) -> service.Reply needs { Source } fails { Failed, service.Refused } {
     let query = Query.parse(given,["since", "cursor", "limit", "filtered"])?
     let page = query.page(MAX_CONVERSATIONS, MAX_CONVERSATIONS)?
-    let rows = Source.conversations(page, query.wants_filtered()?)?
+    let Listed { conversations: rows, undated } = Source.conversations(page, query.wants_filtered()?)?
     let is_more = rows.len() == page.take
     let last = Cursor { at: 0, id: 0 }
     let conversations: Vec<Conversation> = []
@@ -98,7 +108,7 @@ priv fn conversation_list(given: str) -> service.Reply needs { Source } fails { 
         last = Cursor { at: row.at, id: row.id }
         conversations.push((move row).served()?)
     }
-    service.Reply.ok(ConversationList { version: service.API_VERSION, conversations, next: next(is_more, last) })
+    service.Reply.ok(ConversationList { version: service.API_VERSION, conversations, texts_without_date: undated, next: next(is_more, last) })
 }
 
 priv fn text_list(given: str) -> service.Reply needs { Source } fails { Failed, service.Refused } {
@@ -111,7 +121,7 @@ priv fn text_list(given: str) -> service.Reply needs { Source } fails { Failed, 
     if thread.filtered && !filtered {
         return service.Reply.failure(403, "filtered", "this conversation is with an unknown sender, junk or blocked, and is read only if you ask for filtered conversations")
     }
-    let Thread { participants, texts: rows, .. } = move thread
+    let Thread { participants, texts: rows, undated, .. } = move thread
     let is_more = rows.len() == page.take
     let last = Cursor { at: 0, id: 0 }
     let texts: Vec<Text> = []
@@ -120,7 +130,7 @@ priv fn text_list(given: str) -> service.Reply needs { Source } fails { Failed, 
         last = Cursor { at: row.at, id: row.id }
         texts.push((move row).served(participants)?)
     }
-    service.Reply.ok(TextList { version: service.API_VERSION, conversation, texts, next: next(is_more, last) })
+    service.Reply.ok(TextList { version: service.API_VERSION, conversation, texts, texts_without_date: undated, next: next(is_more, last) })
 }
 
 priv fn health() -> service.Reply needs { Source } fails { Failed } {

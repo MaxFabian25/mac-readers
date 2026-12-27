@@ -34,7 +34,7 @@ You ask your agent: "Is anything in the way of dinner on Thursday?" It calls `re
 
 You need a Mac with Apple silicon and macOS 15 or later, [Bun](https://bun.sh) 1.5.0 or later, and Apple's command line tools of version 16.3 or later (`xcode-select --install`). For an older Mac, see [Older Macs](#older-macs).
 
-Everything is built on your own Mac from code that you can read. The readers and the program that your agent starts are written in [Blood](https://github.com/anomalyco/blood). The installer, `doctor` and `uninstall` are written in TypeScript with [Effect](https://effect.website), because the first build needs Bun before any Blood exists on your Mac, and keeping them separate leaves the program that your agent starts with no call that opens or deletes a file. The first build downloads the Blood compiler ready-made, and its checksum is pinned in this repository.
+Everything is built on your own Mac from code that you can read. The readers and the program that your agent starts are written in [Blood](https://github.com/anomalyco/blood). The installer, `doctor` and `uninstall` are written in TypeScript with [Effect](https://effect.website), because the first build needs Bun before any Blood exists on your Mac, and keeping them separate leaves the program that your agent starts with no code of its own that opens or deletes a file. The first build downloads the Blood compiler ready-made, and its checksum is pinned in this repository.
 
 1. Download, build and start the readers. The installer checks with GitHub that your copy matches the `tested` branch, which advances after all the checks pass. Leave out the readers you don't want:
 
@@ -94,6 +94,7 @@ Any program that runs under your own account on the Mac can ask the readers the 
 ## Known limits
 
 - The agent can't search Messages. It reads one conversation at a time.
+- A text that Messages stored without a date is left out, because it has no place in the order. Each answer says how many there are.
 - The agent can't search Contacts by name.
 - Someone you saved several times under different names comes back without a name, because the reader doesn't guess which one is right. A contact with only a nickname counts as one without a name.
 - Looking up the names for 50 conversations can take a few seconds.

@@ -45,7 +45,7 @@ macOS ties a permission to the exact program that you allowed. If something repl
 
 The readers are signed so that macOS doesn't load another program's code into them or let a debugger attach. This needs System Integrity Protection, which every Mac has on unless someone switched it off. `csrutil status` shows it.
 
-Blood's own part of each reader obeys a few settings of whoever starts it. They change how it checks its memory, how many threads it may have, and what it counts or prints about itself. None makes it load code or open a file, and a check lists them all. SQLite, the part of macOS that the Messages reader reads the database with, obeys settings too. The reader removes them all before it opens the database.
+Blood's own part of each reader obeys a few settings of whoever starts it. They change how it checks its memory, how many threads it may have, and what it counts or prints about itself. None makes it load code or open a file, and a check lists them all. When whoever starts a program has closed its input or output, Blood opens `/dev/null`, which is always empty, in that place. The check counts the calls that open something, so another one fails it. SQLite, the part of macOS that the Messages reader reads the database with, obeys settings too. The reader removes them all before it opens the database.
 
 Before the installer puts a new Messages reader in place, it looks at the reader's signature and tries the reader with a made-up database: whether it reads a text, what macOS lets it do, and what it writes in its log. It installs nothing if one part fails. The permission itself is the one thing that it can't try.
 
@@ -59,7 +59,7 @@ Three layers stand behind the promise that it only reads:
 2. **The built programs.** A check lists the frameworks, calls and permissions in each finished program. For the Messages reader, a test also starts the finished program and asks macOS what it may do: with files, with other programs, on the network and with each service that macOS lists at that moment.
 3. **macOS.** Each reader puts itself in a sandbox, which macOS enforces, before it reads anything. If macOS refuses the sandbox, the reader stops.
 
-The program that your agent starts holds no permission, and it reaches your data only by asking the readers. The first two layers cover it too. It has no call that opens a file, it connects to nothing but the readers' sockets, and it starts nothing but the installer beside it. It has no sandbox of its own, because macOS refuses one to a program that an agent's app already runs in a sandbox.
+The program that your agent starts holds no permission, and it reaches your data only by asking the readers. The first two layers cover it too. It opens no file of its own, it connects to nothing but the readers' sockets, and it starts nothing but the installer beside it. It has no sandbox of its own, because macOS refuses one to a program that an agent's app already runs in a sandbox.
 
 What a reader's sandbox closes depends on the reader:
 

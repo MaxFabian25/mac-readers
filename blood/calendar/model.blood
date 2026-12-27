@@ -26,7 +26,7 @@ pub struct Event {
 }
 
 @derive(Eq, Show, Copy)
-pub enum RawStatus { Unset, Confirmed, Tentative, Cancelled }
+pub enum RawStatus { Confirmed, Tentative, Cancelled }
 
 pub struct RawEvent {
     pub id: str

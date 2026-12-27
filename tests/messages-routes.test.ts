@@ -120,6 +120,9 @@ describe("what is served", () => {
   test("a text has exactly the planned fields, and no attachment's place", async () => {
     file.add({ id: 1, chat: 1, date: ns(DAY), text: "Made-up hello" });
     file.add({ id: 2, chat: 1, date: ns(DAY + 1), from: null, read: true });
+    for (const id of [3, 4, 5]) {
+      file.add({ id, chat: 1, date: null });
+    }
     for (const [id, name, mime, uti] of [
       [1, "photo.jpg", "image/jpeg", "public.jpeg"],
       [2, "other.heic", null, "public.heic"],
@@ -145,6 +148,7 @@ describe("what is served", () => {
       rcs: "RCS",
       iMessageLite: "satellite",
       Madrid: "other",
+      " SMS": "other",
     };
     Object.keys(services).forEach((service, at) =>
       file.add({ id: at + 1, chat: 1, service }),
@@ -173,6 +177,53 @@ describe("what is served", () => {
     expect(listed.body.conversations).toMatchObject([
       { unreadCount: 1, lastTextAt: "2026-12-11T00:00:01.000Z" },
     ]);
+  });
+
+  test("texts without a date are left out and counted", async () => {
+    file.add({ id: 1, chat: 1 });
+    file.add({ id: 2, chat: 1, date: null });
+    file.add({ id: 3, chat: 1, date: null, read: true });
+    // The only text of its conversation, and one that the list leaves out.
+    file.add({ id: 4, chat: 5, date: null, from: 4 });
+    file.add({ id: 5, chat: 2, date: null, from: 2 });
+    // None of these is a text, whatever its date.
+    file.add({ id: 6, chat: 1, date: null, associated: 2000 });
+    file.add({ id: 7, chat: 1, date: null, itemType: 1 });
+    file.add({ id: 8, chat: 1, date: null });
+    file.writer.run(
+      "INSERT INTO chat_recoverable_message_join VALUES (1, 8, 1)",
+    );
+    for (const [conversation, ids, count] of [
+      [1, [1], 2],
+      [5, [], 1],
+      [4, [], 0],
+    ] as const) {
+      const { status, body } = await reply(
+        `/v1/texts?conversation=${conversation}`,
+      );
+      expect(status).toBe(200);
+      expect(idsOf(body.texts)).toEqual([...ids]);
+      expect(body.textsWithoutDate).toBe(count);
+    }
+    const listed = await reply("/v1/conversations");
+    expect(listed.body).toMatchObject({
+      conversations: [{ id: 1, unreadCount: 1 }],
+      textsWithoutDate: 3,
+    });
+    const all = await reply("/v1/conversations?filtered=true");
+    expect(all.body.textsWithoutDate).toBe(4);
+  });
+
+  // What SQLite keeps as text there is no time that the reader knows, so it says
+  // so and gives nothing.
+  test("a date of another kind is an error and not a gap", async () => {
+    file.add({ id: 1, chat: 1 });
+    file.writer.run("UPDATE message SET date = 'Made-up day'");
+    for (const url of ["/v1/conversations", "/v1/texts?conversation=1"]) {
+      const { status, body } = await reply(url);
+      expect([status, body.error], url).toEqual([500, "internal"]);
+      expect(JSON.stringify(body), url).not.toContain("Made-up day");
+    }
   });
 
   test("reactions and group events are not texts", async () => {
@@ -423,6 +474,8 @@ describe("what is refused", () => {
         "limit=4294967296",
         "since=2026-12-10T00:00:00",
         "since=tomorrow",
+        // Clocks sometimes get this second, and no reader takes it.
+        "since=2016-12-31T23:59:60Z",
         "cursor=abc",
         "cursor=1-",
         "cursor=-1-2",

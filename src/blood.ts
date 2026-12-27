@@ -1,20 +1,23 @@
 // Builds the programs in blood/ with a pinned Blood compiler. The first build
 // downloads it to target/, checks its checksum and leaves it there.
 // `bun --no-env-file src/blood.ts check calendar` runs it by hand.
+import { dirname } from "node:path";
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Config, Effect, FileSystem, Option, Schema, Stdio } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-const ROOT = `${import.meta.dir}/..`;
+/** Without "..", because Blood refuses such a HOME and then keeps its files in
+ * /tmp, where every build on this Mac shares them. */
+const ROOT = dirname(import.meta.dir);
 const FOLDER = `${ROOT}/target/blood`;
 
 /** Another version changes every reader, and macOS then asks each user for each
  * permission again. blood/package.lock names the same version. */
-export const VERSION = "0.0.22";
+export const VERSION = "0.0.25";
 const ARCHIVE = `https://github.com/anomalyco/blood/releases/download/v${VERSION}/blood-${VERSION}-macos-arm64.tar.gz`;
 /** As the project publishes it beside the archive. */
 const SHA_256 =
-  "c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4";
+  "d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566";
 
 export class BloodFailed extends Schema.TaggedError<
   BloodFailed,
