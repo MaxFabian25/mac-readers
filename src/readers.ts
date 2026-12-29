@@ -25,6 +25,10 @@ export const APPS: Readonly<
 export const labelOf = (reader: Reader) =>
   `dev.maximilianfabian.mac-readers.${reader}`;
 
+/** launchd starts a reader that stopped again only this many seconds after its
+ * last start, also when `doctor` asks for it. */
+export const RESTART_SECONDS = 30;
+
 /** Everything is under the home folder. Tests use a temporary one. */
 export class Home extends Context.Reference<string>("mac-readers/Home", {
   defaultValue: homedir,

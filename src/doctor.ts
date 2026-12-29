@@ -1,9 +1,16 @@
 // Says in plain words whether each reader works and, if not, what to do.
-import { Console, Effect, FileSystem, Schedule, Schema } from "effect";
+import { Console, Context, Effect, FileSystem, Schedule, Schema } from "effect";
 import { health } from "./client.ts";
 import type { ReaderProblem } from "./client.ts";
 import { Launchd } from "./launchd.ts";
-import { APPS, Home, labelOf, pathsIn, READERS } from "./readers.ts";
+import {
+  APPS,
+  Home,
+  labelOf,
+  pathsIn,
+  READERS,
+  RESTART_SECONDS,
+} from "./readers.ts";
 import type { Reader } from "./readers.ts";
 
 export class NotReady extends Schema.TaggedError<
@@ -11,15 +18,24 @@ export class NotReady extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("NotReady", { message: Schema.String }) {}
 
-/** A reader that has just started needs a moment before it answers. */
-const whenStarted = (reader: Reader) =>
-  health(reader).pipe(
+/** How many seconds a reader gets to start. launchd can hold a restart back
+ * for `RESTART_SECONDS`, and the reader then needs a moment of its own. */
+export class StartTime extends Context.Reference<number>(
+  "mac-readers/StartTime",
+  {
+    defaultValue: () => RESTART_SECONDS + 5,
+  },
+) {}
+
+const whenStarted = Effect.fnUntraced(function* (reader: Reader) {
+  return yield* health(reader).pipe(
     Effect.retry({
       while: ({ kind }: ReaderProblem) => kind === "stopped",
       schedule: Schedule.spaced("250 millis"),
-      times: 40,
+      times: 4 * (yield* StartTime),
     }),
   );
+});
 
 const allowSteps = (reader: Reader, binary: string, doctor: string) => {
   const { app, list } = APPS[reader];
