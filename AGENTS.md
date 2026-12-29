@@ -44,3 +44,7 @@ bun run format
 ```
 
 Read `node_modules/effect/AGENTS.md` before you edit Effect code.
+
+## Goal
+
+[GOALS.md](GOALS.md) says what success is for this project. Read it before you choose between two ways or propose new work.
