@@ -47,7 +47,7 @@ const rehearsed = (file: string, name: string): Check => ({
 /** The same for a test that starts the finished server. */
 const served = (name: string, file = "server"): Check => ({
   commands: [
-    "bun --no-env-file src/blood.ts build server.main -o ../target/mac-readers/mac-readers",
+    "bun --no-env-file scripts/build-program.ts server target/mac-readers/mac-readers",
     ...bun(file, name).commands,
   ],
   failed: bun(file, name).failed,
@@ -83,7 +83,7 @@ const plant = (
 /** The compiler refuses it. */
 const refused = (reader: string, error: string): Check => ({
   commands: [
-    `bun --no-env-file src/blood.ts build ${reader}.main -o ../target/refused`,
+    `bun --no-env-file scripts/build-program.ts ${reader} target/refused`,
   ],
   failed: new RegExp(error),
 });
