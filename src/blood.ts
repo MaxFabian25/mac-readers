@@ -1,6 +1,6 @@
 // Builds the programs in blood/ with a pinned Blood compiler. The first build
 // downloads it to target/, checks its checksum and leaves it there.
-// `bun --no-env-file src/blood.ts check calendar` runs it by hand.
+// `bun --no-env-file src/blood.ts check rehearsal` runs it by hand.
 import { dirname } from "node:path";
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Config, Effect, FileSystem, Option, Schema, Stdio } from "effect";
@@ -128,19 +128,15 @@ const fetchPackage = Effect.fnUntraced(function* (cwd: string) {
   yield* download(yield* compiler, ["pkg", "fetch"], cwd);
 });
 
-/** Takes every other one of these programs out of the workspace at `folder`: the
- * Messages reader, the one that serves agents, and the tests' own, which uses all.
- * The compiler reads every package there, also one that a program does not use,
- * and a change in it can change the machine code of that program. */
-const leaveOthersOut = Effect.fnUntraced(function* (
-  name: string,
+/** Copies the workspace to `folder` without the packages `others`. */
+const copyWithout = Effect.fnUntraced(function* (
+  others: ReadonlyArray<string>,
   folder: string,
 ) {
-  if (name === "rehearsal") return;
-  const others = ["messages", "rehearsal", "server"].filter(
-    (other) => other !== name,
-  );
   const fs = yield* FileSystem.FileSystem;
+  yield* fs.remove(folder, { recursive: true, force: true });
+  yield* fs.copy(`${ROOT}/blood`, folder);
+  yield* fs.remove(`${folder}/.blood`, { recursive: true, force: true });
   const workspace = `${folder}/workspace.blood`;
   const members = yield* fs.readFileString(workspace);
   yield* fs.writeFileString(
@@ -150,6 +146,18 @@ const leaveOthersOut = Effect.fnUntraced(function* (
   for (const other of others) {
     yield* fs.remove(`${folder}/${other}`, { recursive: true });
   }
+  yield* fetchPackage(folder);
+});
+
+/** Runs Blood's lints on these packages. Without the tests' own program, because
+ * Blood takes a package that another one uses for a part and not for a program,
+ * and refuses its `main`. */
+export const lintPrograms = Effect.fn("lintPrograms")(function* (
+  names: ReadonlyArray<string>,
+) {
+  const copy = `${FOLDER}/lint`;
+  yield* copyWithout(["rehearsal"], copy);
+  yield* blood(["lint", ...names], copy);
 });
 
 /** Builds `<name>.main` to `to`. */
@@ -162,13 +170,15 @@ export const buildProgram = Effect.fn("buildProgram")(function* (
   // end up in a reader.
   const copy = `${FOLDER}/source`;
   const store = `${FOLDER}/store`;
-  for (const folder of [copy, store]) {
-    yield* fs.remove(folder, { recursive: true, force: true });
-  }
-  yield* fs.copy(`${ROOT}/blood`, copy);
-  yield* fs.remove(`${copy}/.blood`, { recursive: true, force: true });
-  yield* leaveOthersOut(name, copy);
-  yield* fetchPackage(copy);
+  yield* fs.remove(store, { recursive: true, force: true });
+  // Without the Messages reader, the program that serves agents and the tests' own,
+  // which uses all. The compiler reads every package there, also one that a program
+  // does not use, and a change in it can change the machine code of that program.
+  const others = ["messages", "rehearsal", "server"];
+  yield* copyWithout(
+    name === "rehearsal" ? [] : others.filter((other) => other !== name),
+    copy,
+  );
   yield* blood(["--db", store, "build", `${name}.main`, "-o", to], copy);
 });
 
