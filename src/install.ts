@@ -7,7 +7,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { buildProgram, unsupported } from "./blood.ts";
 import { Launchd } from "./launchd.ts";
 import { Protection } from "./protection.ts";
-import { Home, labelOf, pathsIn, READERS } from "./readers.ts";
+import { Home, labelOf, pathsIn, READERS, RESTART_SECONDS } from "./readers.ts";
 import type { Reader } from "./readers.ts";
 
 const ROOT = `${import.meta.dir}/..`;
@@ -184,7 +184,7 @@ export const agentFile = (home: string, reader: Reader) => {
 	<key>KeepAlive</key>
 	<true/>
 	<key>ThrottleInterval</key>
-	<integer>30</integer>
+	<integer>${RESTART_SECONDS}</integer>
 	<key>ProcessType</key>
 	<string>Background</string>
 	<key>StandardErrorPath</key>
