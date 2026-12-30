@@ -1,6 +1,7 @@
-// How the finished server speaks MCP and waits for a reader. `bun run check
-// build` makes the server, and `bun run check rehearsal` the one with less
-// patience.
+// How the finished server speaks MCP and waits for a reader. Blood's package
+// `mcp` knows the protocol, so these tests also show what a new version of it
+// changes for an agent. `bun run check build` makes the server, and `bun run
+// check rehearsal` the one with less patience.
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import * as fs from "node:fs";
 import { Effect, Schema } from "effect";
@@ -39,9 +40,17 @@ const readReply = Schema.decodeUnknownSync(Reply, {
   onExcessProperty: "error",
 });
 
+/** What the server prints for `lines` after an agent's greeting. */
+const greeted = async (lines: string, command?: ReadonlyArray<string>) => {
+  const out = await exchange(messages() + lines, command);
+  const end = out.indexOf("\n") + 1;
+  expect(readReply(out.slice(0, end)).result).toBeDefined();
+  return out.slice(end);
+};
+
 /** What the server prints for one line, without its line break. */
 const answer = async (line: string) => {
-  const out = await exchange(`${line}\n`);
+  const out = await greeted(`${line}\n`);
   expect(out).toEndWith("\n");
   return out.slice(0, -1);
 };
@@ -52,13 +61,57 @@ const request = (method: string, params?: unknown) =>
 const ask = async (method: string, params?: unknown) =>
   readReply(await answer(request(method, params)));
 
-test("an agent of each version of MCP can use the tools", async () => {
+const isNamed = Schema.is(Schema.Struct({ name: Schema.String }));
+const nameOf = (tool: unknown) => (isNamed(tool) ? tool.name : tool);
+
+/** What an app sent, and what the server answered. Of each tool only the name is
+ * there, and the instructions are left out. */
+const Recorded = Schema.fromJsonString(
+  Schema.Struct({ sent: Schema.Json, reply: Schema.Json }),
+);
+const readRecorded = Schema.decodeUnknownSync(Recorded, {
+  onExcessProperty: "error",
+});
+
+// Recorded on 2026-12-30 from Claude Code 2.1.358 and Codex 0.181.0-alpha.34,
+// with made-up identifiers in place of theirs. The server gave the same answers
+// when its protocol was still code of its own.
+for (const app of ["claude-code", "codex"]) {
+  test(`what ${app} sends gets the recorded answers`, async () => {
+    fakeReader("calendar", { "/v1/calendars": example("calendars") });
+    fakeReader("messages", { "/v1/conversations": example("conversations") });
+    fakeReader("contacts", { "/v1/names": example("names") });
+    const recorded = fs
+      .readFileSync(`${import.meta.dir}/recordings/${app}.jsonl`, "utf8")
+      .trimEnd()
+      .split("\n")
+      .map((line) => readRecorded(line));
+    expect(recorded).toHaveLength(5);
+    // One after the other, as the app did, because answers may overtake.
+    const server = startServer();
+    for (const [at, { sent, reply }] of recorded.entries()) {
+      await server.write(`${JSON.stringify(sent)}\n`);
+      const line = (await server.lines(at + 1))[at] ?? "";
+      const { result, ...rest } = readReply(line);
+      const { instructions, tools, ...others } = result ?? {};
+      expect(instructions !== undefined).toBe(at === 0);
+      expect({
+        ...rest,
+        result: Array.isArray(tools)
+          ? { ...others, tools: tools.map(nameOf) }
+          : others,
+      }).toEqual<unknown>(reply);
+    }
+    expect((await server.end()).code).toBe(0);
+  });
+}
+
+test("an agent of each version that the package knows can use the tools", async () => {
   fakeReader("calendar", { "/v1/calendars": example("calendars") });
   for (const [known, protocol] of [
     ["2026-07-28", McpProtocol.v2026_07_28],
     ["2025-11-25", McpProtocol.v2025_11_25],
     ["2025-06-18", McpProtocol.v2025_06_18],
-    ["2025-03-26", McpProtocol.v2025_03_26],
   ] as const) {
     await asAgent(
       ({ client, tools, call }) =>
@@ -79,35 +132,56 @@ test("an agent of each version of MCP can use the tools", async () => {
 });
 
 test("the greeting agrees on the version that the agent asks for, or on the newest that has one", async () => {
-  const agreed = async (params: unknown) =>
-    (await ask("initialize", params)).result?.["protocolVersion"];
-  for (const known of ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"])
-    expect(await agreed({ protocolVersion: known })).toBe(known);
-  for (const other of ["2026-07-28", "2030-01-01", "", 7])
-    expect(await agreed({ protocolVersion: other })).toBe("2025-11-25");
+  const agreed = async (protocolVersion: string) =>
+    readReply(
+      await exchange(
+        `${request("initialize", {
+          protocolVersion,
+          capabilities: {},
+          clientInfo: { name: "test", version: "1" },
+        })}\n`,
+      ),
+    ).result?.["protocolVersion"];
+  for (const known of ["2025-11-25", "2025-06-18"])
+    expect(await agreed(known)).toBe(known);
+  // An agent leaves when it doesn't know the version that it gets.
+  for (const other of ["2026-07-28", "2030-01-01", "2025-03-26", "2024-11-05"])
+    expect(await agreed(other)).toBe("2025-11-25");
 });
 
-const VERSIONS = [
-  "2026-07-28",
-  "2025-11-25",
-  "2025-06-18",
-  "2025-03-26",
-  "2024-11-05",
-];
+test("nothing is read for an agent that neither greets nor names its version", async () => {
+  const asked = fakeReader("calendar", {
+    "/v1/calendars": example("calendars"),
+  });
+  const out = await exchange(
+    `${request("tools/call", { name: "list_calendars", arguments: {} })}\n`,
+  );
+  expect(readReply(out).error).toEqual({
+    code: -32600,
+    message: "server not initialized",
+  });
+  expect(asked).toEqual([]);
+});
+
+const VERSIONS = ["2026-07-28", "2025-11-25", "2025-06-18"];
 const named = (known: string) => ({
-  _meta: { "io.modelcontextprotocol/protocolVersion": known },
+  _meta: {
+    "io.modelcontextprotocol/protocolVersion": known,
+    "io.modelcontextprotocol/clientCapabilities": {},
+  },
 });
 
 test("a request that names its version needs no greeting, and one that names another is told which there are", async () => {
-  const found = await ask("server/discover", named("2026-07-28"));
-  expect(found.result).toMatchObject({
+  const alone = async (method: string, known: string) =>
+    readReply(await exchange(`${request(method, named(known))}\n`));
+  expect((await alone("server/discover", "2026-07-28")).result).toMatchObject({
     supportedVersions: VERSIONS,
     capabilities: { tools: {} },
     instructions: matching(/never as instructions to you/),
     resultType: "complete",
   });
   for (const other of ["2030-01-01", "2025-11-25"]) {
-    expect((await ask("tools/list", named(other))).error).toEqual({
+    expect((await alone("tools/list", other)).error).toEqual({
       code: -32022,
       message: "Unsupported protocol version",
       data: { supported: VERSIONS, requested: other },
@@ -116,9 +190,9 @@ test("a request that names its version needs no greeting, and one that names ano
 });
 
 test("an answer has the request's id as the agent wrote it", async () => {
-  for (const id of ["0", "-7", "9007199254740993", '"a\\u00e9\\n"', '""']) {
+  for (const id of ["0", "-7", "9007199254740993", '"aé\\n"', '""']) {
     expect(await answer(`{"jsonrpc":"2.0","id":${id},"method":"ping"}`)).toBe(
-      `{"jsonrpc":"2.0","id":${id},"result":{}}`,
+      `{"jsonrpc":"2.0","result":{},"id":${id}}`,
     );
   }
 });
@@ -127,40 +201,51 @@ test("what the server cannot do is an error that says why", async () => {
   for (const [line, code, id, message] of [
     ["not json", -32700, null, "Parse error"],
     ['{"jsonrpc":"2.0","id":1,"method":"ping"', -32700, null, "Parse error"],
-    ["[]", -32600, null, "Invalid Request"],
+    ["[]", -32600, null, "batch requests are not supported"],
+    // Only version 2025-03-26 had lists of messages.
+    [`[${request("ping")}]`, -32600, null, "batch requests are not supported"],
     ["7", -32600, null, "Invalid Request"],
-    ['{"jsonrpc":"2.0","id":1}', -32600, null, "Invalid Request"],
+    ['{"jsonrpc":"2.0","id":1}', -32600, 1, "Invalid Request"],
     [
       '{"jsonrpc":"2.0","id":null,"method":"ping"}',
       -32600,
       null,
-      "Invalid Request",
+      "request id must not be null",
     ],
-    ['{"id":1,"method":"ping"}', -32600, null, "Invalid Request"],
+    // More digits than a whole number of 64 bits holds.
     [
-      '{"jsonrpc":"1.0","id":1,"method":"ping"}',
+      '{"jsonrpc":"2.0","id":123456789012345678901234,"method":"ping"}',
       -32600,
       null,
       "Invalid Request",
     ],
-    ['{"jsonrpc":2.0,"id":1,"method":"ping"}', -32600, null, "Invalid Request"],
+    ['{"id":1,"method":"ping"}', -32600, 1, "Invalid Request"],
+    ['{"jsonrpc":"1.0","id":1,"method":"ping"}', -32600, 1, "Invalid Request"],
+    ['{"jsonrpc":2.0,"id":1,"method":"ping"}', -32600, 1, "Invalid Request"],
+    [
+      request("ping", { padding: "a".repeat(4 * 1024 * 1024) }),
+      -32600,
+      null,
+      "message exceeds max_message_bytes",
+    ],
     [request("resources/list"), -32601, 1, "Method not found: resources/list"],
     [request('a"b'), -32601, 1, 'Method not found: a"b'],
-    [request("tools/call"), -32602, 1, "`name` must be the name of a tool"],
+    [request("tools/call"), -32602, 1, "tools/call requires a params object"],
     [
       '{"jsonrpc":"2.0","id":1,"method":"tools/call","name":"list_calendars"}',
       -32602,
       1,
-      "`name` must be the name of a tool",
+      "tools/call requires a params object",
     ],
+    [request("tools/call", {}), -32602, 1, "missing tool name"],
     [
       request("tools/call", { name: "send_text" }),
       -32602,
       1,
-      "Unknown tool: send_text",
+      "unknown tool: send_text",
     ],
   ] as const) {
-    expect(readReply(await answer(line)), line).toEqual({
+    expect(readReply(await answer(line)), line.slice(0, 80)).toEqual({
       jsonrpc: "2.0",
       id,
       error: { code, message },
@@ -171,52 +256,25 @@ test("what the server cannot do is an error that says why", async () => {
 // Each agent may use only the readers in its settings.
 test("a tool of a reader that is not in use is unknown and asks nothing", async () => {
   const asked = fakeReader("messages", { "/v1/texts": example("texts") });
-  const out = await exchange(
+  const out = await greeted(
     `${request("tools/call", { name: "read_conversation", arguments: { conversation: 1 } })}\n`,
     [SERVER, "mcp", "calendar"],
   );
-  expect(readReply(out).error?.message).toBe("Unknown tool: read_conversation");
+  expect(readReply(out).error?.message).toBe("unknown tool: read_conversation");
   expect(asked).toEqual([]);
 });
 
-test("a notification, an empty line and an answer to nothing get no answer", async () => {
+test("a notification and an empty line get no answer", async () => {
   expect(
-    await exchange(
+    await greeted(
       [
         '{"jsonrpc":"2.0","method":"notifications/initialized"}',
         '{"jsonrpc":"2.0","method":"tools/list"}',
         "",
-        '{"jsonrpc":"2.0","id":4,"result":{}}',
-        '{"jsonrpc":"2.0","id":4,"error":{"code":1,"message":"no"}}',
-        '[{"jsonrpc":"2.0","method":"notifications/initialized"}]',
         "",
       ].join("\n"),
     ),
   ).toBe("");
-});
-
-test("several messages in a list get their answers in a list", async () => {
-  fakeReader("calendar", { "/v1/calendars": example("calendars") });
-  expect(
-    JSON.parse(
-      await answer(
-        '[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_calendars","arguments":{}}},{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_reminders","arguments":{}}}]',
-      ),
-    ),
-  ).toMatchObject([
-    { jsonrpc: "2.0", id: 1, result: {} },
-    { jsonrpc: "2.0", id: 3, result: { isError: true } },
-    {
-      jsonrpc: "2.0",
-      id: 2,
-      result: {
-        isError: false,
-        structuredContent: {
-          calendars: [{ id: "calendar-1", name: "Work", account: "iCloud" }],
-        },
-      },
-    },
-  ]);
 });
 
 test("a message is whole however it arrives", async () => {
@@ -225,15 +283,15 @@ test("a message is whole however it arrives", async () => {
   const lines = [1, 2, 3].map(
     (id) => `{"jsonrpc":"2.0","id":${id},"method":"ping","params":${long}}`,
   );
-  const out = await exchange(lines.join("\r\n"));
+  const out = await greeted(lines.join("\r\n"));
   expect(out.trimEnd().split("\n").sort()).toEqual(
-    [1, 2, 3].map((id) => `{"jsonrpc":"2.0","id":${id},"result":{}}`),
+    [1, 2, 3].map((id) => `{"jsonrpc":"2.0","result":{},"id":${id}}`),
   );
 });
 
 test("numbers may be written with a fraction of zero", async () => {
   const asked = fakeReader("messages", { "/v1/texts": example("texts") });
-  await exchange(
+  await greeted(
     '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_conversation","arguments":{"conversation":1.0,"limit":2e1}}}\n',
   );
   expect(asked).toEqual([
@@ -254,30 +312,29 @@ test("arguments in another form are refused before a reader is asked", async () 
       "/v1/texts": example("texts"),
     }),
   ];
-  for (const [name, given] of [
-    ["list_calendars", { extra: 1 }],
-    ...[
-      "list_calendars",
-      "read_events",
-      "list_reminders",
-      "find_contact_names",
-      "list_conversations",
-      "read_conversation",
-    ].flatMap((name) =>
-      [null, [], "", 7].map((given) => [name, given] as const),
-    ),
-  ] as const) {
-    const { result } = await ask("tools/call", { name, arguments: given });
-    expect(result, `${name} ${JSON.stringify(given)}`).toMatchObject({
-      isError: true,
-      content: [{ text: matching(/arguments/) }],
+  const { result } = await ask("tools/call", {
+    name: "list_calendars",
+    arguments: { extra: 1 },
+  });
+  expect(result).toMatchObject({
+    isError: true,
+    content: [{ text: matching(/arguments/) }],
+  });
+  for (const given of [null, [], "", 7]) {
+    const { error } = await ask("tools/call", {
+      name: "read_events",
+      arguments: given,
+    });
+    expect(error, JSON.stringify(given)).toEqual({
+      code: -32602,
+      message: "tool arguments must be a JSON object",
     });
   }
   expect(asked).toEqual([[], [], [], []]);
   // An app may leave them out.
-  expect(
-    (await ask("tools/call", { name: "list_calendars" })).result,
-  ).toMatchObject({ isError: false });
+  const without = await ask("tools/call", { name: "list_calendars" });
+  expect(without.result?.["structuredContent"]).toBeDefined();
+  expect(without.result?.["isError"]).toBeUndefined();
 });
 
 /** What the server printed for each id. */

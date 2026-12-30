@@ -68,7 +68,10 @@ priv fn chosen(home: str, names: [str], patience: i32) -> Readers needs { System
 
 /// Serves until standard input ends. `rehearsal` starts it with less patience.
 pub fn serve(names: [str], patience: i32) needs { System, service.Mac, std.mem.Arena } fails { service.Stop } {
-    chosen(service.home()?, names, patience)?.serve()
+    try { chosen(service.home()?, names, patience)?.serve()? } catch {
+        service.Stop { reason } => fail service.Stop { reason }
+        mcp.Error { message, .. } => fail service.Stop { reason: "The tools cannot be offered: $message" }
+    }
 }
 
 pub fn main() -> u8 {

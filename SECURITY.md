@@ -79,7 +79,7 @@ Two things stay open for those three readers:
 
 ### The code that you download
 
-The readers and the program that your agent starts are built on your Mac from this repository. The first build downloads the Blood compiler from its project on GitHub, and `src/blood.ts` holds the version and the checksum that it must have. It also downloads the part of the same project that calls Apple's frameworks, and `blood/package.lock` holds its commit and checksum. A compiler can put anything into the programs that it builds, so by installing the readers you trust that project. The installer is built with the Bun that is on your Mac from Effect, whose version and checksum are in `bun.lock`. Nothing is downloaded after the installation, and mac-readers doesn't update itself.
+The readers and the program that your agent starts are built on your Mac from this repository. The first build downloads the Blood compiler from its project on GitHub, and `src/blood.ts` holds the version and the checksum that it must have. It also downloads three parts of the same project: the one that calls Apple's frameworks, and the two with which the program that your agent starts understands the agent. `blood/package.lock` holds their commit and checksums. A compiler can put anything into the programs that it builds, so by installing the readers you trust that project. The installer is built with the Bun that is on your Mac from Effect, whose version and checksum are in `bun.lock`. Nothing is downloaded after the installation, and mac-readers doesn't update itself.
 
 ## What ends up in a log
 

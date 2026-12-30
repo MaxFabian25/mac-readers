@@ -266,7 +266,7 @@ const PLANTS: ReadonlyArray<Plant> = [
     "an agent is offered a tool that writes",
     "blood/server/definitions.blood",
     "        .Contacts => [\n",
-    '        .Contacts => [\n            Tool { name: "add_contact", title: "Add contact", description: "Add one.", input: object([], []), output: returns([]) }.json()\n',
+    '        .Contacts => [\n            Tool { name: "add_contact", title: "Add contact", description: "Add one.", input: object([], []), output: returns([]) }.offer()?\n',
     served(TOOLS),
   ),
   plant(
@@ -1018,28 +1018,35 @@ const PLANTS: ReadonlyArray<Plant> = [
   plant(
     "a cancelled call keeps waiting on the reader",
     "blood/server/serve.blood",
-    'if method == "notifications/cancelled" {',
-    "if false {",
+    "if call is .Some(id) { state.cancel(id) }",
+    "let _ = call",
     served("a cancelled call stops waiting on the reader", "server-protocol"),
   ),
   plant(
-    "a message in another form than JSON-RPC 2.0 gets an answer",
+    "a message that is too long gets no answer",
     "blood/server/serve.blood",
-    'if form != .Some("2.0") {',
-    "if false {",
+    "                state.drop_heard(consumed)\n                state.session.reject_oversized()\n",
+    "                state.drop_heard(consumed)\n",
     served("what the server cannot do is an error", "server-protocol"),
   ),
   plant(
-    "a request without params reads fields from the envelope",
+    "a last message without a line break gets no answer",
     "blood/server/serve.blood",
-    'let params = message.get("params")',
-    'let params = Option.Some(message.get("params") ?? message)',
-    served("what the server cannot do is an error", "server-protocol"),
+    "                    .Line => state.handle(line.view_of())\n",
+    "                    .Line => ()\n",
+    served("a message is whole however it arrives", "server-protocol"),
+  ),
+  plant(
+    "a failed call looks like an answer",
+    "blood/server/serve.blood",
+    "mcp.Tool.Result.error(why.clone())",
+    "mcp.Tool.Result.text(why.clone())",
+    served("arguments in another form are refused", "server-protocol"),
   ),
   plant(
     "a tool without arguments ignores the ones that it gets",
     "blood/server/tools.blood",
-    "        none_given(params)?\n",
+    "        none_given(given)?\n",
     "",
     served(
       "arguments in another form are refused before a reader is asked",
@@ -1263,9 +1270,9 @@ const PLANTS: ReadonlyArray<Plant> = [
   ),
   plant(
     "an agent can call a tool that it is not offered",
-    "blood/server/tools.blood",
-    ".Some(reader) => readers.offered.contains(reader), .None",
-    ".Some(_) => true, .None",
+    "blood/server/serve.blood",
+    "if readers.offered.contains(reader) { for tool",
+    "if true { for tool",
     served(
       "a tool of a reader that is not in use is unknown and asks nothing",
       "server-protocol",
@@ -1274,8 +1281,8 @@ const PLANTS: ReadonlyArray<Plant> = [
   plant(
     "the tools do not warn about other people's text",
     "blood/server/definitions.blood",
-    'std.json.encode("$description $OTHERS")',
-    "std.json.encode(description)",
+    '.Some("$description $OTHERS")',
+    ".Some(description.clone())",
     served(TOOLS),
   ),
   plant(
@@ -1296,8 +1303,8 @@ const PLANTS: ReadonlyArray<Plant> = [
   plant(
     "the server tells more than its answers",
     "blood/server/serve.blood",
-    "    match method {\n",
-    '    let _ = say(2, "$method\\n")\n    match method {\n',
+    "    match move event {\n",
+    '    let _ = say(2, "called\\n")\n    match move event {\n',
     bun(
       "blood-source",
       "the server talks only to the agent and its readers, and starts only the program beside it",

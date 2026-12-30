@@ -24,9 +24,8 @@ priv struct Page { @std.Json(rename_all: "camelCase") since: Option<str>, includ
 @derive(std.Json)
 priv struct One { conversation: f64, @std.Json(flatten: true) page: Page }
 
-/// The arguments in the parameters of a `tools/call`. Null counts as not given.
-priv fn arguments<T: std.Json>(params: std.json.DocNode) -> T fails { Unread } {
-    let given: str = match params.get("arguments") { .Some(node) => std.text.from_utf8_lossy(node.raw_bytes()), .None => "{}" }
+/// The arguments of a call. A null in them counts as not given.
+priv fn arguments<T: std.Json>(given: str) -> T fails { Unread } {
     try { std.json.decode<T>(given)? } catch {
         std.json.Bad { field, .. } => {
             let what = match field { .Some(name) => "The argument `$name` is", .None => "The arguments are" }
@@ -36,9 +35,8 @@ priv fn arguments<T: std.Json>(params: std.json.DocNode) -> T fails { Unread } {
 }
 
 /// Refuses arguments for a tool that takes none.
-priv fn none_given(params: std.json.DocNode) fails { Unread } {
-    let .Some(given) = params.get("arguments") else { return }
-    if !given.is_object() || given.len() > 0 { fail Unread { why: "This tool takes no arguments, so `arguments` must be an empty object." } }
+priv fn none_given(given: str) fails { Unread } {
+    if given != "{}" { fail Unread { why: "This tool takes no arguments, so `arguments` must be an empty object." } }
 }
 
 /// `number` for a query, if it is a whole one from `least` to `most`.
@@ -145,53 +143,35 @@ pub struct Request { pub reader: Reader, pub path: str, pub query: Vec<str>, pub
 /// What a tool call needs next: another reader request, or its finished JSON result.
 pub enum Next { Ask { request: Request }, Done { json: str } }
 
-/// The reader that has the tool `name`.
-priv fn reader_of(name: str) -> Option<Reader> {
-    match name {
-        "list_calendars" => .Some(.Calendar)
-        "read_events" => .Some(.Calendar)
-        "list_reminders" => .Some(.Reminders)
-        "find_contact_names" => .Some(.Contacts)
-        "list_conversations" => .Some(.Messages)
-        "read_conversation" => .Some(.Messages)
-        _ => .None
-    }
-}
-
-/// Whether the readers in use have the tool `name`.
-pub fn Readers.have(readers: Readers, name: str) -> bool {
-    match reader_of(name) { .Some(reader) => readers.offered.contains(reader), .None => false }
-}
-
-/// Checks the arguments of `name` and returns the first reader request it needs.
-pub fn Readers.start(readers: Readers, name: str, params: std.json.DocNode) -> Request needs { System } fails { Unread } {
+/// Checks the arguments of `name`, a compact JSON object, and returns the first reader request it needs.
+pub fn Readers.start(readers: Readers, name: str, given: str) -> Request needs { System } fails { Unread } {
     match name {
         "list_calendars" => {
-            none_given(params)?
+            none_given(given)?
             Request { reader: .Calendar, path: "/v1/calendars", query: [], step: .Calendars }
         }
         "read_events" => {
-            let Between { from, to } = arguments<Between>(params)?
+            let Between { from, to } = arguments<Between>(given)?
             Request { reader: .Calendar, path: "/v1/events", query: [pair("from", moment(from, .Start)?), pair("to", moment(to, .End)?)], step: .Events }
         }
         "list_reminders" => {
-            let due = arguments<Due>(params)?
+            let due = arguments<Due>(given)?
             let query: Vec<str> = []
             if due.from is .Some(from) { query.push(pair("from", moment(from, .Start)?)) }
             if due.to is .Some(to) { query.push(pair("to", moment(to, .End)?)) }
             Request { reader: .Reminders, path: "/v1/reminders", query, step: .Reminders }
         }
         "find_contact_names" => {
-            let People { handles } = arguments<People>(params)?
+            let People { handles } = arguments<People>(given)?
             if handles.is_empty() || handles.len() > MOST_HANDLES { fail Unread { why: "The argument `handles` must list 1 to $MOST_HANDLES phone numbers and email addresses." } }
             Request { reader: .Contacts, path: "/v1/names", query: names_query(handles), step: .Names }
         }
         "list_conversations" => {
-            let query = arguments<Page>(params)?.query(MOST_CONVERSATIONS)?
+            let query = arguments<Page>(given)?.query(MOST_CONVERSATIONS)?
             Request { reader: .Messages, path: "/v1/conversations", query, step: .Conversations }
         }
         "read_conversation" => {
-            let One { conversation, page } = arguments<One>(params)?
+            let One { conversation, page } = arguments<One>(given)?
             let query = page.query(MOST_TEXTS)?
             query.push(whole("conversation", conversation, 0, LARGEST)?)
             Request { reader: .Messages, path: "/v1/texts", query, step: .Texts }

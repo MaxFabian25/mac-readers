@@ -143,7 +143,7 @@ test("each part makes only the listed calls to macOS and Apple", () => {
     ["reminders", REMINDERS, ["apple", "objc", "service"], ["EventKit"]],
     ["contacts", CONTACTS, ["apple", "objc", "service"], ["Contacts"]],
     ["messages", MESSAGES, ["service"], []],
-    ["server", SERVER, ["service"], []],
+    ["server", SERVER, ["mcp", "service"], []],
   ] as const) {
     const found = manifest(name);
     expect(found.calls, name).toEqual(listed(calls));

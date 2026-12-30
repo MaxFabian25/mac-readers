@@ -106,6 +106,7 @@ Any program that runs under your own account on the Mac can ask the readers the 
 - Apple doesn't document the Messages database. If a macOS update renames or removes something that the reader needs, the reader says so and returns nothing. If an update changes only what a value means, an answer can be wrong or empty.
 - When an update changes a reader, or when you install from another folder, the reader loses its permission, because it is signed without a paid Apple certificate. macOS then asks you again, and you add the Messages reader to the Full Disk Access list again. An update of Apple's command line tools can change a reader too, the next time you install. If you have a certificate, add `--sign "NAME"` to `install` each time, and the permission stays.
 - The tests ran on macOS 15, 26 and 27 with made-up data. Nobody has tried these readers on real data yet. They replace readers in Rust that were tried on the real data of one Mac with macOS 27, and both gave the same answers on the same made-up data.
+- Your agent's app must speak MCP in version 2025-06-18 or newer. An app that knows only an older version stops when the server names a newer one.
 - Blood is a new language, and its compiler is an early version. A mistake in the compiler could end up in a reader or in the program that your agent starts. The tests therefore also try the finished programs.
 
 ## Contributing
