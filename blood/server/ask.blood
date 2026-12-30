@@ -230,13 +230,7 @@ priv fn Reply.from(bytes: [u8]) -> Option<Reply> {
 
 /// `name=text`, safe in a query.
 pub fn pair(name: str, text: str) -> str {
-    let digits: [u8] = "0123456789ABCDEF"
-    let out = std.bytes.Bytes.new()
-    out.push_str("$name=")
-    for i in 0..text.len() {
-        let byte = text.byte(i)
-        if std.text.is_ascii_alnum(byte) || byte == 45 || byte == 46 || byte == 95 || byte == 126 { out.push_byte(byte) }
-        else { out.push_byte(37); out.push_byte(digits[(byte / 16).to_u64()]); out.push_byte(digits[(byte % 16).to_u64()]) }
-    }
-    std.text.from_utf8_lossy(out.view_of())
+    let out = "$name="
+    std.enc.push_percent(mut out, text, .Component)
+    out
 }
