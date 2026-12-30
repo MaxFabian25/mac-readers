@@ -1,0 +1,80 @@
+/// Compares the C functions that a Blood program declares with the library's own header.
+///
+/// Nothing else does that. A wrong type in an `extern service` compiles, links, and can then write over other memory. Give
+/// the service `@derive(abi.C)`, and write one test beside it:
+///
+/// ```text
+/// test "the declarations fit SQLite's header" {
+///     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } { assert c_check.misfit(["sqlite3.h", "string.h"], C_for_Sqlite())? == "" }
+/// }
+/// ```
+///
+/// The computer's C++ compiler compares the number of parameters and, for each one and the result, whether it is a whole
+/// number, a fraction, a pointer or a record, its size, and its sign. Behind a pointer it compares the size too, and C may
+/// not write where Blood only lends.
+///
+/// It can't see everything:
+/// - Two handles in the wrong order, when Blood holds both as `Ptr<u8>` or `u64`. Give each a type of its own, such as
+///   `@repr(transparent) struct Statement { priv raw: u64 }`, and put `typedef sqlite3_stmt *Statement;` in front of `declared`.
+/// - The order of the fields in a record, only its size.
+/// - What a number means, such as a flag or a length.
+namespace c_check
+
+/// What the compiler says about the first declarations that don't fit, or nothing when all fit.
+///
+/// `headers` are the names after `#include`, and `declared` is what `C_for_...()` gives. Put the declaration of each record
+/// that a function takes in front of it, from `abi.C.c_decl(Option<T>.None)`. `flags` go to the compiler, such as
+/// `-I/opt/homebrew/include`. The compiler is `$BLOOD_CC`, as for Blood itself, or `cc`.
+pub fn misfit(headers: [str], declared: str, flags: [str] = []) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let dir = std.r#test.TempDir.with_prefix("c-check")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let file = dir.join("compare.cpp")?
+    std.sys.write_text(file, program(headers, declared))?
+    let compiler = std.sys.command(std.sys.Env.var("BLOOD_CC") ?? "cc")
+    for arg in ["-x", "c++", "-std=c++14", "-nostdinc++", "-fsyntax-only", "-w"] { compiler.args.push(arg.clone()) }
+    for flag in flags { compiler.args.push(flag.clone()) }
+    compiler.args.push(file)
+    let out = std.sys.Process.run_status(compiler)?
+    if out.status is .Code { code: 0 } { return "" }
+    let said = errors(out.stderr)
+    if said == "" { "the compiler ended with ${out.status}: ${out.stderr}" } else { said }
+}
+
+/// The compiler's lines that name a fault or the function that it is about.
+priv fn errors(all: str) -> str {
+    let out = ""
+    for line in all.lines() { if line.contains("error:") || line.contains("static_assert(c_check::compare") { out.push(line); out.push("\n") } }
+    out
+}
+
+/// The name of the function that a line declares, or none for another line, such as one of a record.
+priv fn name_in(line: str) -> Option<str> {
+    if !line.starts_with("extern ") { return .None }
+    let end = line.find("(") catch { NotFound => return .None }
+    let start = end
+    while start > 0 && is_word(line.byte(start - 1)) { start -= 1 }
+    if start == end { .None } else { .Some(line[start..end].clone()) }
+}
+
+priv fn is_word(byte: u8) -> bool { byte == '_' || std.text.is_ascii_alnum(byte) }
+
+/// Each declaration gets a namespace of its own, because one C function can stand in Blood under several names.
+priv fn program(headers: [str], declared: str) -> str {
+    let out = "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n"
+    for header in headers { out.push("#include <$header>\n") }
+    out.push(COMPARE)
+    out.push("namespace blood_types {\n")
+    for line in declared.lines() { if name_in(line) is .None && !line.starts_with("#") { out.push(line); out.push("\n") } }
+    out.push("}\n")
+    let at: u64 = 0
+    for line in declared.lines() {
+        let .Some(name) = name_in(line) else { continue }
+        // A header can also define the name as a macro.
+        out.push("#undef $name\nnamespace blood_$at { using namespace blood_types; $line }\n")
+        out.push("static_assert(c_check::compare<decltype(&::$name), decltype(&blood_$at::$name)>::value, \"$name\");\n")
+        at += 1
+    }
+    // Without a declaration there is nothing to compare, and that must not pass.
+    if at == 0 { out.push("#error \"no declaration was given\"\n") }
+    out
+}

@@ -10,6 +10,7 @@ const CHECKS: Readonly<Record<string, string>> = {
   // Blood has no formatter yet.
   "blood-lint": `bun --no-env-file scripts/lint-blood.ts apple service server ${READERS.join(" ")}`,
   "blood-test": "bun --no-env-file src/blood.ts test rehearsal",
+  declarations: "bun --no-env-file scripts/check-declarations.ts",
   // The tests start both, the readers' parts on made-up data and the readers.
   rehearsal: "bun --no-env-file scripts/build-rehearsal.ts",
   build: "bun --no-env-file src/main.ts build",

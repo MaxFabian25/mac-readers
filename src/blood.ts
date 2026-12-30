@@ -128,8 +128,13 @@ const fetchPackages = Effect.fnUntraced(function* (cwd: string) {
   yield* download(yield* compiler, ["pkg", "fetch"], cwd);
 });
 
+/** Writes down which packages a copy uses, after a change to its manifests. */
+export const lockPackages = Effect.fnUntraced(function* (cwd: string) {
+  yield* download(yield* compiler, ["pkg", "lock"], cwd);
+});
+
 /** Copies the workspace to `folder` without the packages `others`. */
-const copyWithout = Effect.fnUntraced(function* (
+export const copyWithout = Effect.fnUntraced(function* (
   others: ReadonlyArray<string>,
   folder: string,
 ) {
