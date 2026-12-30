@@ -162,7 +162,7 @@ export const lintPrograms = Effect.fn("lintPrograms")(function* (
 ) {
   const copy = `${FOLDER}/lint`;
   yield* copyWithout(["rehearsal"], copy);
-  yield* blood(["lint", ...names], copy);
+  yield* blood(["lint", "--dead", ...names], copy);
 });
 
 /** Builds `<name>.main` to `to`. */
