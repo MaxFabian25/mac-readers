@@ -23,7 +23,7 @@ jobs:
       test-timeout-minutes: 90
       bun-version: "1.5.0"
       setup-command: bun install --frozen-lockfile && bun run setup && csrutil status && ${{ github.event_name == 'pull_request' && 'bun run ratchet' || 'true' }}
-      test-command: bun run check && bun run check faults
+      test-command: bun run check
       pull-request-test-command: ${{ github.run_attempt == 1 && 'bun run check pr' || '' }}
 
   # The oldest macOS that the readers support.

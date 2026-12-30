@@ -91,7 +91,6 @@ Each reader writes a log in `~/.mac-readers/logs`, in a folder that only your ac
 - `otool -L ~/.mac-readers/bin/mac-readers-messages` shows the system libraries a reader uses. For the Messages reader, one of them is SQLite.
 - `codesign -d --entitlements - ~/.mac-readers/bin/mac-readers-contacts` shows what a reader's signature lets it ask macOS for. Calendar and Contacts each name their own app, and the other two name nothing.
 - `lsof -nP -i -a -c mac-readers` shows the internet connections of the readers and of the program that your agent starts. It prints nothing.
-- `bun run check faults` puts mistakes in a copy of the code, such as a call that saves an event or a message text in the log, and shows that a check catches each one.
 
 ## Report a problem
 

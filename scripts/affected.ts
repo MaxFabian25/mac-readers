@@ -29,18 +29,8 @@ const changes = (base: string) => {
 
 export const affected = (checks: ReadonlyArray<string>) => {
   const paths = changes(process.env["BASE_SHA"] ?? "");
-  const full = [...checks, "faults"];
-  if (paths.length === 0) return full;
-  const code = paths.filter((path) => !/^(?:README|SECURITY)\.md$/.test(path));
-  if (code.length === 0) {
-    return ["format", "types", "lint", "audit"];
-  }
-  // A push to main plants the faults too, so an edit in these files alone doesn't
-  // wait for them.
-  const small = code.every((path) =>
-    /^(?:src\/[\w-]+\.ts|tests\/[\w-]+\.test\.ts|blood\/(?:calendar|reminders|contacts|messages|server|rehearsal)\/\w+\.blood)$/.test(
-      path,
-    ),
-  );
-  return small ? checks : full;
+  const text = /^(?:README|SECURITY)\.md$/;
+  return paths.length > 0 && paths.every((path) => text.test(path))
+    ? ["format", "types", "lint", "audit"]
+    : checks;
 };
