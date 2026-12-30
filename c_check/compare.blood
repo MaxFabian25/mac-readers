@@ -1,0 +1,118 @@
+/// The C++ that compares two declarations. It is a text, because a fetched package can't read its own files.
+namespace c_check
+
+priv const COMPARE: str = r#"
+// Compares two declarations of one C function, parameter by parameter. `Real` comes from the library's header, and `Ours`
+// from Blood. Only what decides how a call passes its values counts, so another name for the same type is no difference.
+namespace c_check {
+template <bool B, class T, class F> struct pick { using type = T; };
+template <class T, class F> struct pick<false, T, F> { using type = F; };
+template <class T> struct bare { using type = T; };
+template <class T> struct bare<const T> { using type = T; };
+template <class T> struct bare<volatile T> { using type = T; };
+template <class T> struct bare<const volatile T> { using type = T; };
+template <class T> struct is_const { static constexpr bool value = false; };
+template <class T> struct is_const<const T> { static constexpr bool value = true; };
+template <class T> struct is_const<const volatile T> { static constexpr bool value = true; };
+template <class A, class B> struct is_same { static constexpr bool value = false; };
+template <class A> struct is_same<A, A> { static constexpr bool value = true; };
+
+enum kind { NOTHING, WHOLE, FRACTION, POINTER, FUNCTION, RECORD, UNKNOWN };
+
+template <class T, class = void> struct has_size { static constexpr bool value = false; };
+template <class T> struct has_size<T, decltype(void(sizeof(T)))> { static constexpr bool value = true; };
+
+template <class T, bool Class = __is_class(T) || __is_union(T)> struct kind_of {
+  static constexpr kind value = __is_enum(T) || T(0.5) == T(0) ? WHOLE : is_same<T, bool>::value ? WHOLE : FRACTION;
+};
+template <class T> struct kind_of<T, true> { static constexpr kind value = has_size<T>::value ? RECORD : UNKNOWN; };
+template <> struct kind_of<void, false> { static constexpr kind value = NOTHING; };
+template <class T> struct kind_of<T *, false> { static constexpr kind value = POINTER; };
+template <class R, class... A> struct kind_of<R(A...), false> { static constexpr kind value = FUNCTION; };
+template <class R, class... A> struct kind_of<R(A..., ...), false> { static constexpr kind value = FUNCTION; };
+
+template <class T, bool Enum = __is_enum(T)> struct is_signed { static constexpr bool value = T(-1) < T(1); };
+template <class T> struct is_signed<T, true> { static constexpr bool value = is_signed<__underlying_type(T)>::value; };
+
+// Who gives the memory behind a pointer: Blood in a call, C in a call back, and neither further inside.
+enum giver { NEITHER, BLOOD, C };
+
+template <class Real, class Ours, giver By> struct function;
+template <class Real, class Ours, giver By> struct behind;
+
+// One value: what a call passes or returns.
+template <class Real, class Ours, giver By, kind R = kind_of<Real>::value, kind O = kind_of<Ours>::value> struct fits {
+  static constexpr bool value = false;
+};
+template <class Real, class Ours, giver By> struct fits<Real, Ours, By, NOTHING, NOTHING> { static constexpr bool value = true; };
+template <class Real, class Ours, giver By> struct fits<Real, Ours, By, WHOLE, WHOLE> {
+  static constexpr bool value = sizeof(Real) == sizeof(Ours) && (__is_enum(Real) || is_signed<Real>::value == is_signed<Ours>::value);
+};
+template <class Real, class Ours, giver By> struct fits<Real, Ours, By, FRACTION, FRACTION> {
+  static constexpr bool value = sizeof(Real) == sizeof(Ours);
+};
+template <class Real, class Ours, giver By> struct fits<Real, Ours, By, RECORD, RECORD> {
+  static constexpr bool value = sizeof(Real) == sizeof(Ours) && alignof(Real) == alignof(Ours);
+};
+// Blood can hold an address as a `u64`.
+template <class Real, class Ours, giver By> struct fits<Real, Ours, By, POINTER, WHOLE> {
+  static constexpr bool value = sizeof(Real) == sizeof(Ours) && !is_signed<Ours>::value;
+};
+template <class Real, class Ours, giver By> struct fits<Real *, Ours *, By, POINTER, POINTER> : behind<Real, Ours, By> {};
+
+// What a pointer leads to. Blood lends its own memory as `const`, so C may not write there.
+template <class Real, class Ours, giver By> struct behind {
+  using real = typename bare<Real>::type;
+  using ours = typename bare<Ours>::type;
+  static constexpr kind r = kind_of<real>::value;
+  static constexpr kind o = kind_of<ours>::value;
+  template <class T, kind K> struct bytes { static constexpr unsigned long value = sizeof(T); };
+  template <class T> struct bytes<T, NOTHING> { static constexpr unsigned long value = 0; };
+  template <class T> struct bytes<T, UNKNOWN> { static constexpr unsigned long value = 0; };
+  template <class T> struct bytes<T, FUNCTION> { static constexpr unsigned long value = 0; };
+  static constexpr bool lent = r == UNKNOWN || (By == BLOOD ? is_const<Real>::value || !is_const<Ours>::value
+                                                : By == C ? is_const<Ours>::value || !is_const<Real>::value : true);
+  // `void *`, a handle held as plain bytes, and a record held as plain bytes have no size to compare.
+  // The same holds for memory of C's own that Blood calls plain bytes, such as a result.
+  static constexpr bool open = r == NOTHING || o == NOTHING || (r == UNKNOWN && o != UNKNOWN) || ((r == RECORD || By == NEITHER) && o == WHOLE && bytes<ours, o>::value == 1);
+  template <bool Open, class = void> struct inner { static constexpr bool value = r != FUNCTION && o != FUNCTION; };
+  template <class X> struct inner<false, X> {
+    static constexpr bool numbers = r == WHOLE && o == WHOLE;
+    static constexpr bool value = o == UNKNOWN ? is_same<real, ours>::value : numbers ? bytes<real, r>::value == bytes<ours, o>::value : fits<real, ours, NEITHER>::value;
+  };
+  static constexpr bool value = lent && inner<open>::value;
+};
+template <class R, class... A, class S, class... B, giver By> struct behind<R(A...), S(B...), By> : function<R(A...), S(B...), C> {};
+
+template <class... T> struct list {};
+template <class Real, class Ours, giver By, int At> struct each { static constexpr int wrong = 0; };
+template <class R, class... Rs, class O, class... Os, giver By, int At> struct each<list<R, Rs...>, list<O, Os...>, By, At> {
+  static constexpr int wrong = fits<R, O, By>::value ? each<list<Rs...>, list<Os...>, By, At + 1>::wrong : At;
+};
+
+template <class R, class... A, class S, class... B, giver By> struct function<R(A...), S(B...), By> {
+  static constexpr bool count = sizeof...(A) == sizeof...(B);
+  static constexpr int wrong = each<list<A...>, list<B...>, By, 1>::wrong;
+  // A result that Blood ignores does no harm.
+  static constexpr bool result = is_same<S, void>::value || fits<R, S, NEITHER>::value;
+  static constexpr bool value = count && wrong == 0 && result;
+};
+// A call without the further values passes the first ones as the header says.
+template <class R, class... A, class S, class... B, giver By> struct function<R(A..., ...), S(B...), By> : function<R(A...), S(B...), By> {};
+template <class R, class... A, class S, class... B, giver By> struct function<R(A..., ...), S(B..., ...), By> : function<R(A...), S(B...), By> {};
+
+template <class Real, class Ours> struct compare;
+template <class Real, class Ours> struct compare<Real *, Ours *> {
+  using f = function<Real, Ours, BLOOD>;
+  static_assert(f::count, "Blood declares another number of parameters than the header");
+  static_assert(f::wrong != 1, "parameter 1 doesn't fit the header");
+  static_assert(f::wrong != 2, "parameter 2 doesn't fit the header");
+  static_assert(f::wrong != 3, "parameter 3 doesn't fit the header");
+  static_assert(f::wrong != 4, "parameter 4 doesn't fit the header");
+  static_assert(f::wrong != 5, "parameter 5 doesn't fit the header");
+  static_assert(f::wrong < 6, "a parameter after the fifth doesn't fit the header");
+  static_assert(f::result, "the result doesn't fit the header");
+  static constexpr bool value = true;
+};
+}  // namespace c_check
+"#

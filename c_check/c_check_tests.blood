@@ -1,0 +1,90 @@
+namespace c_check
+
+/// Right declarations, in every shape that our programs use.
+@derive(abi.C)
+extern service Right {
+    fn open(path: std.ffi.CStr, mut db: Option<std.ffi.MutPtr<u8>>, flags: i32, vfs: Option<std.ffi.CStr>) -> i32 = "c_check_open"
+    fn close(db: std.ffi.MutPtr<u8>) -> i32 = "c_check_close"
+    fn read(@ptr mut to: [u8], len: u64) -> i64 = "c_check_read"
+    fn write(@ptr from: [u8], len: std.ffi.CSize) -> i64 = "c_check_write"
+    fn count(mut added: u32) = "c_check_count"
+    fn half(of: f64) -> f64 = "c_check_half"
+    fn bytes(data: [u8], mut out: [u8]) -> i32 = "c_check_bytes"
+    fn control(fd: i32, ...value: i32) -> i32 = "c_check_control"
+    fn call(by: Option<std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, i32) -> i32>>) -> i32 = "c_check_call"
+}
+
+const HEADER: str = r#"
+typedef struct handle handle;
+typedef struct other other;
+typedef struct { int a; long b; } record;
+int c_check_open(const char *path, handle **db, int flags, const char *vfs);
+int c_check_close(handle *db);
+long c_check_read(void *to, size_t len);
+long c_check_write(const void *from, size_t len);
+int c_check_count(uint32_t *added);
+double c_check_half(double of);
+int32_t c_check_bytes(const uint8_t *data, size_t data_len, uint8_t *out, size_t out_len);
+int c_check_control(int fd, ...);
+int c_check_call(int (*by)(void *, int));
+int c_check_two(handle *a, other *b);
+int *c_check_place(void);
+int c_check_look(int (*by)(const char *));
+int c_check_record(record *r);
+int c_check_small(unsigned int n);
+"#
+
+@repr(transparent) @derive(Copy) struct Handle { priv raw: u64 }
+@repr(transparent) @derive(Copy) struct Other { priv raw: u64 }
+
+@derive(abi.C)
+extern service More {
+    fn close(db: u64) -> i32 = "c_check_close"
+    fn control(fd: i32) -> i32 = "c_check_control"
+    fn place() -> std.ffi.Ptr<u8> = "c_check_place"
+    fn two(a: Handle, b: Other) -> i32 = "c_check_two"
+    fn open(path: std.ffi.CStr, mut db: Option<Handle>, flags: i32, vfs: Option<std.ffi.CStr>) -> i32 = "c_check_open"
+}
+
+fn answer(declared: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let dir = std.r#test.TempDir.with_prefix("c-check-header")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    std.sys.write_text(dir.join("made_up.h")?, HEADER)?
+    misfit(["made_up.h"], declared, ["-I${dir.path()}"])?
+}
+
+test "right declarations fit" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } { let said = answer("typedef handle *Handle;\ntypedef other *Other;\n${C_for_Right()}\n${C_for_More()}")?
+        if said != "" { std.test.fail_msg("$said\n${C_for_Right()}") } }
+}
+
+test "a wrong declaration is refused with its name and place" {
+    let wrong = [
+        ("extern int32_t c_check_close(uint8_t *db, int32_t more);", "another number"),
+        ("extern int32_t c_check_open(const char *path, uint8_t **db, int64_t flags, const char *vfs);", "parameter 3"),
+        ("extern int32_t c_check_open(const char *path, uint32_t *db, int32_t flags, const char *vfs);", "parameter 2"),
+        ("extern int32_t c_check_open(const char *path, uint8_t *db, int32_t flags, const char *vfs);", "parameter 2"),
+        ("extern int64_t c_check_read(const uint8_t *to, uint64_t len);", "parameter 1"),
+        ("extern int64_t c_check_read(uint8_t *to, uint32_t len);", "parameter 2"),
+        ("extern int32_t c_check_read(uint8_t *to, uint64_t len);", "the result"),
+        ("extern int32_t c_check_count(uint64_t *added);", "parameter 1"),
+        ("extern int32_t c_check_count(uint8_t *added);", "parameter 1"),
+        ("extern double c_check_half(float of);", "parameter 1"),
+        ("extern int64_t c_check_half(double of);", "the result"),
+        ("extern int32_t c_check_small(int32_t n);", "parameter 1"),
+        ("extern int32_t c_check_small(uint8_t *n);", "parameter 1"),
+        ("extern int32_t c_check_call(int32_t (*by)(const uint8_t *, int64_t));", "parameter 1"),
+        ("extern int32_t c_check_look(int32_t (*by)(uint8_t *));", "parameter 1"),
+        ("typedef handle *Handle;\ntypedef other *Other;\nextern int32_t c_check_two(Other a, Handle b);", "parameter 1"),
+        ("extern int32_t c_check_place(void);", "the result"),
+        ("struct Record { int32_t a; };\nextern int32_t c_check_record(Record *r);", "parameter 1"),
+        ("extern int32_t c_check_missing(void);", "c_check_missing"),
+        ("", "no declaration"),
+    ]
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        for (declared, expected) in wrong {
+            let said = answer(declared)?
+            if !said.contains(expected) { std.test.fail_msg("$declared: expected '$expected', got '$said'") }
+        }
+    }
+}
