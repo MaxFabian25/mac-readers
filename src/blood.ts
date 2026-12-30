@@ -123,8 +123,8 @@ export const blood = Effect.fnUntraced(function* (
   yield* run(yield* compiler, args, cwd);
 });
 
-/** Downloads Blood's own package, unless it is there already. */
-const fetchPackage = Effect.fnUntraced(function* (cwd: string) {
+/** Downloads Blood's own packages, unless they are there already. */
+const fetchPackages = Effect.fnUntraced(function* (cwd: string) {
   yield* download(yield* compiler, ["pkg", "fetch"], cwd);
 });
 
@@ -146,7 +146,7 @@ const copyWithout = Effect.fnUntraced(function* (
   for (const other of others) {
     yield* fs.remove(`${folder}/${other}`, { recursive: true });
   }
-  yield* fetchPackage(folder);
+  yield* fetchPackages(folder);
 });
 
 /** Runs Blood's lints on these packages. Without the tests' own program, because
@@ -185,8 +185,8 @@ export const buildProgram = Effect.fn("buildProgram")(function* (
 if (import.meta.main) {
   BunRuntime.runMain(
     Effect.gen(function* () {
-      // A new checkout holds only the checksum of Blood's own package.
-      yield* fetchPackage(`${ROOT}/blood`);
+      // A new checkout holds only the checksums of Blood's own packages.
+      yield* fetchPackages(`${ROOT}/blood`);
       yield* blood(yield* (yield* Stdio.Stdio).args);
     }).pipe(Effect.provide(BunServices.layer)),
   );

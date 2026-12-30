@@ -2,7 +2,10 @@ Package {
     name: "server"
     entry: "server.main"
     caps: []
-    deps: [Dep { name: "service", allow_ffi: true }]
+    deps: [
+        Dep { name: "mcp", source: .Blood }
+        Dep { name: "service", allow_ffi: true }
+    ]
     ffi: Ffi {
         symbols: [
             "_NSGetArgc", "_NSGetArgv", "_NSGetExecutablePath", "access", "clock_gettime_nsec_np",

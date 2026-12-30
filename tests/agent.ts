@@ -121,6 +121,13 @@ export const startServer = (
       }
       return out;
     },
+    /** The lines that it printed since it started, once there are `count`. */
+    lines: async (count: number) => {
+      while (out.split("\n").length <= count) {
+        await Bun.sleep(5);
+      }
+      return out.split("\n").slice(0, -1);
+    },
     /** Ends its input and gives all that it printed. */
     end: async () => {
       await child.stdin.end();

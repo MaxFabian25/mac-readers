@@ -8,13 +8,14 @@ Four read-only readers and the server that offers them to agents over MCP, all i
 - `blood/apple`: texts, dates and waiting for an answer, for the readers of Apple's frameworks.
 - `blood/calendar`, `blood/reminders`, `blood/contacts`: one reader each. `routes.blood` turns a request into a reply and asks a service named `Source` for the data. One file reaches the data: `eventkit.blood` or `contacts_kit.blood`.
 - `blood/messages`: the Messages reader, which holds Full Disk Access. `routes.blood` works as above, `store.blood` runs the statements in `sql.blood` through the SQLite of macOS in `sqlite.blood`, and `text.blood` says what a text holds and hides login codes.
-- `blood/server`: the installed command `mac-readers`, whose path agents have in their settings. It serves `mac-readers mcp` itself: `serve.blood` speaks MCP, `definitions.blood` holds what an agent is told about each tool, `tools.blood` does what each tool does, `ask.blood` asks a reader, and `replies.blood` lists every field of a reply. For every other command it starts `mac-readers-setup` beside it, which is `src/main.ts` built with Bun.
+- `blood/server`: the installed command `mac-readers`, whose path agents have in their settings. It serves `mac-readers mcp` itself: `serve.blood` waits for the agent and the readers, and leaves the protocol to Blood's own package `mcp`, `definitions.blood` holds what an agent is told about each tool, `tools.blood` does what each tool does, `ask.blood` asks a reader, and `replies.blood` lists every field of a reply. For every other command it starts `mac-readers-setup` beside it, which is `src/main.ts` built with Bun.
 - `blood/rehearsal`: the routes, HTTP server and sandbox of the other three readers on made-up data, and the parts of the Messages reader that a test can't ask the finished one about. It is never installed.
 - `src/blood.ts`: downloads the pinned compiler and builds a program with it.
 - `src/protection.ts`: tries the finished Messages reader, for the installer and the tests.
 - `src/message-text.ts`: the same as `text.blood` for another repository, which imports it as `mac-readers/message-text` at a pinned commit. So it imports nothing, and a change to an exported name breaks that build at its next update. Change it and `text.blood` together, because `tests/message-text.test.ts` asks both the same.
 - `src/install.ts` and `src/doctor.ts`: the commands of those names. `src/client.ts` asks a reader for `doctor.ts` and `protection.ts`.
 - `tests/replies`: example replies that the tests of the readers and of the server both check. Change one and both sides must follow.
+- `tests/recordings`: what Claude Code and Codex sent to the server, and its answers. A new version of `mcp` comes with each new version of Blood, and these tests show whether an app would notice.
 - `tests/agent.ts`: starts the finished server the way an agent does.
 
 ## Rules
