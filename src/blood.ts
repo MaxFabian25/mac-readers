@@ -133,8 +133,7 @@ export const lockPackages = Effect.fnUntraced(function* (cwd: string) {
   yield* download(yield* compiler, ["pkg", "lock"], cwd);
 });
 
-/** Copies the workspace to `folder` without the packages `others`. */
-export const copyWithout = Effect.fnUntraced(function* (
+const copyMembers = Effect.fnUntraced(function* (
   others: ReadonlyArray<string>,
   folder: string,
 ) {
@@ -146,11 +145,23 @@ export const copyWithout = Effect.fnUntraced(function* (
   const members = yield* fs.readFileString(workspace);
   yield* fs.writeFileString(
     workspace,
-    others.reduce((left, other) => left.replace(`, "${other}"`, ""), members),
+    others.reduce(
+      (left, other) =>
+        left.replace(`, "${other}"`, "").replace(`"${other}", `, ""),
+      members,
+    ),
   );
   for (const other of others) {
     yield* fs.remove(`${folder}/${other}`, { recursive: true });
   }
+});
+
+/** Copies the workspace to `folder` without the packages `others`. */
+export const copyWithout = Effect.fnUntraced(function* (
+  others: ReadonlyArray<string>,
+  folder: string,
+) {
+  yield* copyMembers(others, folder);
   yield* fetchPackages(folder);
 });
 
@@ -162,6 +173,21 @@ export const lintPrograms = Effect.fn("lintPrograms")(function* (
 ) {
   const copy = `${FOLDER}/lint`;
   yield* copyWithout(["rehearsal"], copy);
+  yield* blood(["lint", ...names], copy);
+});
+
+/** Fails when code in these programs is used by nothing. In a copy without the packages that use Blood's package
+ * `objc`, because the search reads all of a package, and Blood 0.0.26 and 0.0.28 refuse seven functions of `objc`. */
+export const findDeadCode = Effect.fn("findDeadCode")(function* (
+  names: ReadonlyArray<string>,
+) {
+  const copy = `${FOLDER}/dead`;
+  yield* copyMembers(
+    ["rehearsal", "calendar", "reminders", "contacts", "apple"],
+    copy,
+  );
+  // The lock file still names `objc`, and Blood refuses it then.
+  yield* lockPackages(copy);
   yield* blood(["lint", "--dead", ...names], copy);
 });
 
