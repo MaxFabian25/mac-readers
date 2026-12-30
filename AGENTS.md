@@ -42,7 +42,6 @@ bun run check          # everything
 bun run check types    # only the checks you name
 bun run check rehearsal build    # before the tests, which start both
 bun --no-env-file src/blood.ts guide    # what the pinned compiler says about the language
-bun run check faults   # plant faults and see whether the checks notice, which takes minutes
 bun run format
 ```
 

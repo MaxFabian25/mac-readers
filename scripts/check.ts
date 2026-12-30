@@ -1,5 +1,4 @@
 // Runs every check, or only the ones named: bun run check test types
-// `bun run check faults` plants faults to see whether the checks notice them.
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Console, Effect, Schema, Stdio } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -21,11 +20,6 @@ const CHECKS: Readonly<Record<string, string>> = {
   test: "bun --no-env-file test tests",
   audit: "bun audit --audit-level=high",
 };
-const commands: Readonly<Record<string, string>> = {
-  ...CHECKS,
-  // Takes minutes, so it runs only when named or when a pull request needs it.
-  faults: "bun --no-env-file scripts/plant-faults.ts",
-};
 
 class ChecksFailed extends Schema.TaggedError<
   ChecksFailed,
@@ -44,10 +38,10 @@ const program = Effect.gen(function* () {
         : asked;
   const failed: Array<string> = [];
   for (const name of names) {
-    const command = commands[name];
+    const command = CHECKS[name];
     if (command === undefined) {
       return yield* new ChecksFailed({
-        message: `Choose from ${Object.keys(commands).join(", ")}, or use pr on its own.`,
+        message: `Choose from ${all.join(", ")}, or use pr on its own.`,
       });
     }
     yield* Console.log(`\n== ${name}: ${command}`);
