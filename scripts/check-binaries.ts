@@ -7,6 +7,7 @@ import { Console, Effect, FileSystem, Schema } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { BUILT } from "../src/install.ts";
 import { labelOf } from "../src/readers.ts";
+import { callsTo } from "./calls.ts";
 
 /** Texts and lists, which hold only what the reader has already. The first one is
  * no call but what Blood prints before the places where a program stopped. */
@@ -36,15 +37,8 @@ const RUNTIME = list(`
 
 /** Blood opens /dev/null in the place of an input or output that whoever starts
  * the program has closed. It does so before any code of ours runs, and calls
- * `open` in two places. A third one would be a file that a program opens. */
-const OPENS = 2;
-
-/** With this, Blood puts a terminal back as it was. It does nothing in a program
- * that never changed one, and none of these does. */
-const TERMINAL = `
-  cfgetispeed cfgetospeed clock_gettime kill os_sync_wake_by_address_any
-  pthread_sigmask select sigpending sigwait tcflush tcgetattr tcsetattr
-`;
+ * `open` in three places. A fourth one would be a file that a program opens. */
+const OPENS = 3;
 
 /** The settings that Blood's own part obeys, whoever starts the program. They
  * change how it checks its memory, how many threads it may have, and what it
@@ -169,7 +163,7 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     calls: ["backtrace:", "expr:", "file:"],
     // It opens its file through SQLite alone. `access` says whether that exists,
     // and `setenv` changes its own settings.
-    imports: list(`${SHARED} ${TERMINAL}
+    imports: list(`${SHARED}
       accept access clock_gettime_nsec_np poll setenv setsockopt
       sqlite3_bind_int64 sqlite3_busy_timeout sqlite3_close sqlite3_column_blob
       sqlite3_column_bytes sqlite3_column_int64 sqlite3_column_type
@@ -186,7 +180,7 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     permission: [],
     entitlements: [],
     calls: ["backtrace:", "expr:"],
-    imports: list(`${TERMINAL}
+    imports: list(`
       _NSGetArgc _NSGetArgv _NSGetExecutablePath __error access
       clock_gettime_nsec_np close connect execv fcntl getenv localtime_r memcpy
       poll read realpath setsockopt socket strlcpy write
@@ -248,7 +242,7 @@ const program = Effect.gen(function* () {
     );
     compare("calls", found(strings, /^([a-zA-Z]\w*:(?:\w+:)*)$/gm), calls);
     const machine = yield* print("/usr/bin/otool", "-tV", binary);
-    const opens = machine.match(/ stub for: _open$/gm)?.length ?? 0;
+    const opens = callsTo("open", machine);
     if (opens !== OPENS) {
       wrong.push(`${name}: opens: ${opens} calls and not ${OPENS}`);
     }

@@ -177,7 +177,7 @@ export const lintPrograms = Effect.fn("lintPrograms")(function* (
 });
 
 /** Fails when code in these programs is used by nothing. In a copy without the packages that use Blood's package
- * `objc`, because the search reads all of a package, and Blood 0.0.26 and 0.0.28 refuse seven functions of `objc`. */
+ * `objc`, because the search reads all of a package, and Blood 0.0.28 refuses seven functions of `objc`. */
 export const findDeadCode = Effect.fn("findDeadCode")(function* (
   names: ReadonlyArray<string>,
 ) {
