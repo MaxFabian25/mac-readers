@@ -1,4 +1,6 @@
-const LINE = /^([0-9a-f]{16})\t(\S+)(?:\t(.*))?$/;
+/** The address without the zeros before it, as a jump names it, what the
+ * instruction does, and with what. */
+const LINE = /^(?=[0-9a-f]{16}\t)0*([0-9a-f]+)\t(\S+)(?:\t(.*))?$/;
 /** After these the machine code goes on elsewhere, so the next line starts a piece. */
 const ENDS = new Set(["b", "br", "brk", "ret"]);
 
@@ -21,16 +23,12 @@ export const callsTo = (name: string, machine: string) => {
       start--;
     }
     const piece = new Set(
-      lines.slice(start, at + 1).map(({ address }) => BigInt(`0x${address}`)),
+      lines.slice(start, at + 1).map(({ address }) => address),
     );
     const callers = lines.filter((line, from) => {
       if (from >= start && from <= at) return false;
-      const [target] = /0x[0-9a-f]+$/.exec(line.rest) ?? [];
-      return (
-        /^(?:bl?|b\..+|cbn?z|tbn?z)$/.test(line.what) &&
-        target !== undefined &&
-        piece.has(BigInt(target))
-      );
+      const [, target = ""] = /0x([0-9a-f]+)$/.exec(line.rest) ?? [];
+      return /^(?:bl?|b\..+|cbn?z|tbn?z)$/.test(line.what) && piece.has(target);
     }).length;
     calls += what === "b" ? Math.max(1, callers) : 1;
   }
