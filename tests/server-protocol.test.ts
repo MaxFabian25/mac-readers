@@ -75,7 +75,8 @@ const readRecorded = Schema.decodeUnknownSync(Recorded, {
 
 // Recorded on 2026-12-30 from Claude Code 2.1.358 and Codex 0.181.0-alpha.34,
 // with made-up identifiers in place of theirs. The server gave the same answers
-// when its protocol was still code of its own.
+// when its protocol was still code of its own, but for one thing: since Blood
+// 0.0.28 `supportedVersions` leaves out the versions that need a greeting.
 for (const app of ["claude-code", "codex"]) {
   test(`what ${app} sends gets the recorded answers`, async () => {
     fakeReader("calendar", { "/v1/calendars": example("calendars") });
@@ -163,7 +164,8 @@ test("nothing is read for an agent that neither greets nor names its version", a
   expect(asked).toEqual([]);
 });
 
-const VERSIONS = ["2026-07-28", "2025-11-25", "2025-06-18"];
+/** Those that need no greeting. */
+const VERSIONS = ["2026-07-28"];
 const named = (known: string) => ({
   _meta: {
     "io.modelcontextprotocol/protocolVersion": known,
@@ -223,7 +225,7 @@ test("what the server cannot do is an error that says why", async () => {
     ['{"jsonrpc":"1.0","id":1,"method":"ping"}', -32600, 1, "Invalid Request"],
     ['{"jsonrpc":2.0,"id":1,"method":"ping"}', -32600, 1, "Invalid Request"],
     [
-      request("ping", { padding: "a".repeat(4 * 1024 * 1024) }),
+      request("ping", { padding: "a".repeat(16 * 1024 * 1024) }),
       -32600,
       null,
       "message exceeds max_message_bytes",

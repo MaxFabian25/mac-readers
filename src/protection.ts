@@ -215,7 +215,11 @@ export const makeHome = Effect.gen(function* () {
     database.run("INSERT INTO handle (id) VALUES ('+12025550101')");
     database.run("INSERT INTO chat (chat_identifier) VALUES ('made up')");
     database.run("INSERT INTO chat_handle_join VALUES (1, 1)");
-    database.run("INSERT INTO message (text, handle_id) VALUES (?, 1)", [TEXT]);
+    // With a date, because the reader leaves out a text without one.
+    database.run(
+      "INSERT INTO message (text, handle_id, date) VALUES (?, 1, 600000000)",
+      [TEXT],
+    );
     database.run("INSERT INTO chat_message_join VALUES (1, 1, 0)");
     database.close();
   });

@@ -296,16 +296,17 @@ describe("what is served", () => {
 
   test("texts without a date are left out and counted", async () => {
     file.add({ id: 1, chat: 1 });
-    file.add({ id: 2, chat: 1, date: null });
+    // The table has 0 where nothing gave a date.
+    file.add({ id: 2, chat: 1, date: 0n });
     file.add({ id: 3, chat: 1, date: null, read: true });
     // The only text of its conversation, and two that the list leaves out: one
     // from an unknown sender and one from a blocked one.
-    file.add({ id: 4, chat: 5, date: null, from: 4 });
+    file.add({ id: 4, chat: 5, date: 0n, from: 4 });
     file.add({ id: 5, chat: 2, date: null, from: 2 });
     file.chat(6, { blocked: true });
     file.add({ id: 9, chat: 6, date: null });
     // None of these is a text, whatever its date.
-    file.add({ id: 6, chat: 1, date: null, associated: 2000 });
+    file.add({ id: 6, chat: 1, date: 0n, associated: 2000 });
     file.add({ id: 7, chat: 1, date: null, itemType: 1 });
     file.add({ id: 8, chat: 1, date: null });
     file.writer.run(
@@ -330,6 +331,8 @@ describe("what is served", () => {
     });
     const all = await reply("/v1/conversations?filtered=true");
     expect(all.body.textsWithoutDate).toBe(5);
+    const arrived = await reply("/v1/arrivals?since=2000-01-01T00:00:00Z");
+    expect(idsOf(arrived.body.arrivals)).toEqual([1]);
   });
 
   // What SQLite keeps as text there is no time that the reader knows, so it says
@@ -371,7 +374,7 @@ describe("what is served", () => {
     file.add({ id: 1, chat: 1, date: 600_000_000n });
     file.add({ id: 2, chat: 1, date: 600_000_000_000_000_000n });
     file.add({ id: 3, chat: 1, date: ns(DAY) + 123_456_789n });
-    file.add({ id: 4, chat: 1, date: 0n });
+    file.add({ id: 4, chat: 1, date: 1n });
     // Later than any time that JavaScript's Date can hold to the nanosecond.
     file.add({ id: 5, chat: 1, date: 2n ** 63n - 1n });
     const { body } = await reply("/v1/texts?conversation=1");
@@ -380,7 +383,7 @@ describe("what is served", () => {
       [3, "2026-12-11T00:00:00.123Z"],
       [2, "2020-01-06T10:40:00.000Z"],
       [1, "2020-01-06T10:40:00.000Z"],
-      [4, "2001-01-01T00:00:00.000Z"],
+      [4, "2001-01-01T00:00:01.000Z"],
     ]);
   });
 

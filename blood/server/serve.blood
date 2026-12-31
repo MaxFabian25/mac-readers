@@ -161,7 +161,7 @@ priv fn Loop.go_on(mut state: Loop, call: mcp.CallId, move step: Step, move outc
                     return
                 }
             }
-            let _ = state.session.reply_tool(call, mcp.Tool.Result { content: [.Text(json)], structured: .Some(structured) })
+            let _ = state.session.reply_tool(call, mcp.Tool.Result { content: [.Text(json)], structured: .Some(structured.into_value()) })
         }
     }
 }

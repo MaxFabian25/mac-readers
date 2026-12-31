@@ -49,7 +49,7 @@ priv fn Tool.offer(tool: Tool) -> mcp.Tool fails { mcp.Error } {
         title: .Some(title.clone())
         description: .Some("$description $OTHERS")
         input_schema: mcp.Schema.parse(input)?
-        output_schema: .Some(mcp.Schema.parse(output)?)
+        output_schema: .Some(mcp.Schema.parse(output)?.into_object())
         annotations: .Some(mcp.Tool.Annotations { title: .Some(title.clone()), read_only_hint: .Some(true), destructive_hint: .Some(false), idempotent_hint: .Some(true), open_world_hint: .Some(false) })
     }
 }

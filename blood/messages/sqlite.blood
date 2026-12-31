@@ -7,7 +7,7 @@ pub extern service Sqlite {
     fn close(database: std.ffi.Ptr<u8>) -> i32 = "sqlite3_close"
     fn wait(database: std.ffi.Ptr<u8>, milliseconds: i32) -> i32 = "sqlite3_busy_timeout"
     fn authorize(database: std.ffi.Ptr<u8>, by: Option<std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, i32, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>) -> i32>>, with: Option<std.ffi.Ptr<u8>>) -> i32 = "sqlite3_set_authorizer"
-    fn prepare(database: std.ffi.Ptr<u8>, @ptr statement: [u8], len: i32, mut prepared: Option<std.ffi.Ptr<u8>>, rest: Option<std.ffi.Ptr<u8>>) -> i32 = "sqlite3_prepare_v2"
+    fn prepare(database: std.ffi.Ptr<u8>, @ptr statement: [u8], len: i32, mut prepared: Option<std.ffi.Ptr<u8>>, rest: Option<std.ffi.Ptr<std.ffi.Ptr<u8>>>) -> i32 = "sqlite3_prepare_v2"
     fn set(prepared: std.ffi.Ptr<u8>, at: i32, value: i64) -> i32 = "sqlite3_bind_int64"
     fn step(prepared: std.ffi.Ptr<u8>) -> i32 = "sqlite3_step"
     fn kind(prepared: std.ffi.Ptr<u8>, column: i32) -> i32 = "sqlite3_column_type"
