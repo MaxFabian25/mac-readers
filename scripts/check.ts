@@ -20,7 +20,8 @@ const CHECKS: Readonly<Record<string, string>> = {
   types: "effect-tsgo tsc --noEmit",
   lint: "effect-tsgo oxlint --type-aware",
   test: "bun --no-env-file test tests",
-  audit: "bun audit --audit-level=high",
+  // It fails only for a notice that the change brings in, because new ones about old packages come at any hour.
+  audit: "effect-config audit",
 };
 
 class ChecksFailed extends Schema.TaggedError<
