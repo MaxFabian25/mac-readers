@@ -16,7 +16,7 @@ concurrency:
 jobs:
   check:
     name: Check
-    uses: MaxFabian25/effect-config/.github/workflows/run-tests.yml@15452e463dbe3fbb9879872690a41d78095f417e
+    uses: MaxFabian25/effect-config/.github/workflows/run-tests.yml@10f0e19178e5e2aae4ee67873bdd11fb0eda2620
     with:
       runs-on: macos-latest
       timeout-minutes: 90
@@ -29,7 +29,7 @@ jobs:
   # The oldest macOS that the readers support.
   macos-15:
     name: Check on macOS 15
-    uses: MaxFabian25/effect-config/.github/workflows/run-tests.yml@15452e463dbe3fbb9879872690a41d78095f417e
+    uses: MaxFabian25/effect-config/.github/workflows/run-tests.yml@10f0e19178e5e2aae4ee67873bdd11fb0eda2620
     with:
       runs-on: macos-15
       timeout-minutes: 30
@@ -45,7 +45,7 @@ jobs:
       actions: read
       contents: write
       issues: write
-    uses: MaxFabian25/effect-config/.github/workflows/main-status.yml@15452e463dbe3fbb9879872690a41d78095f417e
+    uses: MaxFabian25/effect-config/.github/workflows/main-status.yml@10f0e19178e5e2aae4ee67873bdd11fb0eda2620
     with:
       runs-on: ubuntu-latest
       results: ${{ toJSON(needs) }}
