@@ -49,15 +49,6 @@ const SERVICE =
   /^(?:pub )?(?:shareable )?extern service \w+ \{(.*\}$|[^]*?^\})/gm;
 const RECORD = /@repr\(C\) @derive\((.*)\)\n(?:pub )?struct (\w+)/g;
 
-/** Parameters of another type than in the header, to which the readers always give
- * nothing. So they do no harm. The check names them each time, and fails when one
- * fits or another mistake joins it. Repair each with the next change to that
- * reader, and take it out here. */
-const KNOWN: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  messages: { sqlite3_prepare_v2: "parameter 5 doesn't fit the header" },
-  service: { accept: "parameter 3 doesn't fit the header" },
-};
-
 /** Blood writes an address that C gave us as `const`, like memory that Blood lends.
  * Only the second must not be written to, so the first loses its `const` here. What
  * C hands to a function of ours keeps it. */
@@ -95,47 +86,33 @@ const callsOf = Effect.fnUntraced(function* (name: string, source: string) {
   return calls;
 });
 
-/** The tests for one package. Each call gets a service of its own, because Blood
+/** The test for one package. Each call gets a service of its own, because Blood
  * writes no C for a service that names one C function twice. */
-const testsOf = (
+const testOf = (
   name: string,
   headers: ReadonlyArray<string>,
   source: string,
-  calls: ReadonlyArray<{ readonly text: string; readonly symbol: string }>,
+  calls: ReadonlyArray<{ readonly text: string }>,
 ) => {
-  const known = KNOWN[name] ?? {};
-  const before = [
+  const declared = [
     `"${HANDLES[name] ?? ""}"`,
     ...[...source.matchAll(RECORD)].map(
       ([, , record = ""]) =>
         `abi.C.c_decl(Option<${name}.${record}>.None).clone()`,
     ),
+    ...calls.map((_, at) => `C_for_Declared${at}()`),
   ];
-  const test = (
-    title: string,
-    include: (symbol: string) => boolean,
-    judge: string,
-  ) => `test "${title}" {
-    let declared: Vec<str> = [${[...before, ...calls.flatMap(({ symbol }, at) => (include(symbol) ? [`C_for_Declared${at}()`] : []))].join(", ")}]
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-        let said = c_check.misfit([${headers.map((header) => `"${header}"`).join(", ")}], std.text.join(declared, "\\n"))?
-        ${judge}
-    }
-}
-`;
   return `namespace ${name}
 ${calls.map(({ text }, at) => `@derive(abi.C) extern service Declared${at} {\n    ${withoutConst(text)}\n}`).join("\n")}
 
-${test(`the calls of ${name} fit the headers`, (symbol) => !(symbol in known), `if said != "" { std.test.fail_msg(said) }`)}
-${Object.entries(known)
-  .map(([symbol, fault]) =>
-    test(
-      `${symbol} has only its known fault`,
-      (other) => other === symbol,
-      `if said.split("error:").len() != 2 || !said.contains("${fault}") { std.test.fail_msg("expected only: ${fault}\\n$said") }`,
-    ),
-  )
-  .join("\n")}`;
+test "the calls of ${name} fit the headers" {
+    let declared: Vec<str> = [${declared.join(", ")}]
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let said = c_check.misfit([${headers.map((header) => `"${header}"`).join(", ")}], std.text.join(declared, "\\n"))?
+        if said != "" { std.test.fail_msg(said) }
+    }
+}
+`;
 };
 
 BunRuntime.runMain(
@@ -180,7 +157,7 @@ BunRuntime.runMain(
       compared += calls.length;
       yield* fs.writeFileString(
         `${copy}/${name}/declared_tests.blood`,
-        testsOf(name, headers, source, calls),
+        testOf(name, headers, source, calls),
       );
       const more = `Dep { name: "abi", source: .Blood }`;
       const manifest = yield* fs.readFileString(
@@ -203,14 +180,6 @@ BunRuntime.runMain(
     yield* lockPackages(copy);
     // With the tests of c_check itself.
     yield* blood(["test"], copy);
-    const known = Object.values(KNOWN).flatMap((faults) =>
-      Object.entries(faults).map(([symbol, fault]) => `${symbol}: ${fault}`),
-    );
-    yield* Console.log(
-      [
-        `${compared - known.length} of ${compared} C declarations fit Apple's headers. Known faults, which do no harm:`,
-        ...known,
-      ].join("\n"),
-    );
+    yield* Console.log(`All ${compared} C declarations fit Apple's headers.`);
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
 );
