@@ -1,37 +1,50 @@
 /// What each tool does: it checks what the agent gave, asks the readers and returns JSON.
 namespace server
 
-/// The most handles that the Contacts reader takes at once.
+/// The most handles that the Contacts reader takes at once. [[FindContactNames]] has the same number,
+/// because `ruled` 0.1.0 takes no constant.
 priv const MOST_HANDLES: u64 = 50
-priv const MOST_CONVERSATIONS: i64 = 50
-priv const MOST_TEXTS: i64 = 200
-/// The largest whole number that every JSON reader keeps.
-priv const LARGEST: i64 = 9_007_199_254_740_991
 
-@derive(std.Json)
-priv struct Between { from: str, to: str }
+// What each tool takes. The package `ruled` reads the arguments by these rules, and `definitions.blood`
+// gives the same rules to the agent, so each limit stands here alone. A comment with three strokes on
+// one of these structs or fields would be told to the agent too. `open` skips a key that no field has,
+// and a null in an `Option` counts as not given.
 
-@derive(std.Json)
-priv struct Due { from: Option<str>, to: Option<str> }
+@derive(ruled.Rules)
+@ruled.Rules(open)
+priv struct ReadEvents { from: str, to: str }
 
-@derive(std.Json)
-priv struct People { handles: Vec<str> }
+@derive(ruled.Rules)
+@ruled.Rules(open)
+priv struct ListReminders { from: Option<str>, to: Option<str> }
 
-/// JSON has one kind of number, and some agents write 2 as 2.0. So numbers come as `f64`.
-@derive(std.Json)
-priv struct Page { @std.Json(rename_all: "camelCase") since: Option<str>, include_filtered: Option<bool>, limit: Option<f64>, cursor: Option<str> }
+@derive(ruled.Rules)
+@ruled.Rules(open)
+priv struct FindContactNames { @ruled.Rules(min_items: 1, max_items: 50) handles: Vec<str> }
 
-@derive(std.Json)
-priv struct One { conversation: f64, @std.Json(flatten: true) page: Page }
+@derive(ruled.Rules)
+@ruled.Rules(open)
+priv struct ListConversations {
+    since: Option<str>
+    @ruled.Rules(rename: "includeFiltered") include_filtered: Option<bool>
+    @ruled.Rules(min: 1, max: 50) limit: Option<i64>
+    cursor: Option<str>
+}
 
-/// The arguments of a call. A null in them counts as not given.
-priv fn arguments<T: std.Json>(given: str) -> T fails { Unread } {
-    try { std.json.decode<T>(given)? } catch {
-        std.json.Bad { field, .. } => {
-            let what = match field { .Some(name) => "The argument `$name` is", .None => "The arguments are" }
-            fail Unread { why: "$what missing or not what the tool's input schema asks for." }
-        }
-    }
+@derive(ruled.Rules)
+@ruled.Rules(open)
+priv struct ReadConversation {
+    // Up to the largest whole number that every JSON reader keeps.
+    @ruled.Rules(min: 0, max: 9_007_199_254_740_991) conversation: i64
+    since: Option<str>
+    @ruled.Rules(rename: "includeFiltered") include_filtered: Option<bool>
+    @ruled.Rules(min: 1, max: 200) limit: Option<i64>
+    cursor: Option<str>
+}
+
+/// The arguments of a call, or every mistake in them.
+priv fn arguments<T: ruled.Rules>(given: str) -> T fails { Unread } {
+    ruled.decode<T>(given) catch { wrong => fail Unread { why: "The arguments are not what the tool's input schema asks for.\n${wrong.format()}" } }
 }
 
 /// Refuses arguments for a tool that takes none.
@@ -39,18 +52,12 @@ priv fn none_given(given: str) fails { Unread } {
     if given != "{}" { fail Unread { why: "This tool takes no arguments, so `arguments` must be an empty object." } }
 }
 
-/// `number` for a query, if it is a whole one from `least` to `most`.
-priv fn whole(name: str, number: f64, least: i64, most: i64) -> str fails { Unread } {
-    if std.f64.floor(number) != number || number < least.to_f64() || number > most.to_f64() { fail Unread { why: "The argument `$name` must be a whole number from $least to $most." } }
-    "$name=${number.to_i64()}"
-}
-
 /// The part of a query that both tools for Messages take.
-priv fn Page.query(page: Page, most: i64) -> Vec<str> needs { System } fails { Unread } {
-    let query: Vec<str> = ["filtered=${page.include_filtered ?? false}"]
-    if page.since is .Some(since) { query.push(pair("since", moment(since, .Start)?)) }
-    if page.limit is .Some(limit) { query.push(whole("limit", limit, 1, most)?) }
-    if page.cursor is .Some(cursor) { query.push(pair("cursor", cursor)) }
+priv fn page(since: Option<str>, include_filtered: Option<bool>, limit: Option<i64>, cursor: Option<str>) -> Vec<str> needs { System } fails { Unread } {
+    let query: Vec<str> = ["filtered=${include_filtered ?? false}"]
+    if since is .Some(from) { query.push(pair("since", moment(from, .Start)?)) }
+    if limit is .Some(most) { query.push("limit=$most") }
+    if cursor is .Some(at) { query.push(pair("cursor", at)) }
     query
 }
 
@@ -151,29 +158,29 @@ pub fn Readers.start(readers: Readers, name: str, given: str) -> Request needs {
             Request { reader: .Calendar, path: "/v1/calendars", query: [], step: .Calendars }
         }
         "read_events" => {
-            let Between { from, to } = arguments<Between>(given)?
+            let ReadEvents { from, to } = arguments<ReadEvents>(given)?
             Request { reader: .Calendar, path: "/v1/events", query: [pair("from", moment(from, .Start)?), pair("to", moment(to, .End)?)], step: .Events }
         }
         "list_reminders" => {
-            let due = arguments<Due>(given)?
+            let due = arguments<ListReminders>(given)?
             let query: Vec<str> = []
             if due.from is .Some(from) { query.push(pair("from", moment(from, .Start)?)) }
             if due.to is .Some(to) { query.push(pair("to", moment(to, .End)?)) }
             Request { reader: .Reminders, path: "/v1/reminders", query, step: .Reminders }
         }
         "find_contact_names" => {
-            let People { handles } = arguments<People>(given)?
-            if handles.is_empty() || handles.len() > MOST_HANDLES { fail Unread { why: "The argument `handles` must list 1 to $MOST_HANDLES phone numbers and email addresses." } }
+            let FindContactNames { handles } = arguments<FindContactNames>(given)?
             Request { reader: .Contacts, path: "/v1/names", query: names_query(handles), step: .Names }
         }
         "list_conversations" => {
-            let query = arguments<Page>(given)?.query(MOST_CONVERSATIONS)?
+            let ListConversations { since, include_filtered, limit, cursor } = arguments<ListConversations>(given)?
+            let query = page(since, include_filtered, limit, cursor)?
             Request { reader: .Messages, path: "/v1/conversations", query, step: .Conversations }
         }
         "read_conversation" => {
-            let One { conversation, page } = arguments<One>(given)?
-            let query = page.query(MOST_TEXTS)?
-            query.push(whole("conversation", conversation, 0, LARGEST)?)
+            let ReadConversation { conversation, since, include_filtered, limit, cursor } = arguments<ReadConversation>(given)?
+            let query = page(since, include_filtered, limit, cursor)?
+            query.push("conversation=$conversation")
             Request { reader: .Messages, path: "/v1/texts", query, step: .Texts }
         }
         _ => fail Unread { why: "There is no tool $name." }

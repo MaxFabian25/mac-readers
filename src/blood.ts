@@ -123,7 +123,7 @@ export const blood = Effect.fnUntraced(function* (
   yield* run(yield* compiler, args, cwd);
 });
 
-/** Downloads Blood's own packages, unless they are there already. */
+/** Downloads the packages in blood/package.lock, unless they are there already. */
 const fetchPackages = Effect.fnUntraced(function* (cwd: string) {
   yield* download(yield* compiler, ["pkg", "fetch"], cwd);
 });
@@ -216,7 +216,7 @@ export const buildProgram = Effect.fn("buildProgram")(function* (
 if (import.meta.main) {
   BunRuntime.runMain(
     Effect.gen(function* () {
-      // A new checkout holds only the checksums of Blood's own packages.
+      // A new checkout holds only the checksums of these packages.
       yield* fetchPackages(`${ROOT}/blood`);
       yield* blood(yield* (yield* Stdio.Stdio).args);
     }).pipe(Effect.provide(BunServices.layer)),

@@ -51,6 +51,61 @@ describe("what an agent is offered", () => {
       }),
     ));
 
+  test("these arguments, with the limits that the server holds them to", () => {
+    const when = {
+      type: "string",
+      description:
+        "A date such as 2026-12-10, or a time such as 2026-12-10T09:00. Without an offset it is in the Mac's time zone.",
+    };
+    const page = (most: number) => ({
+      since: when,
+      includeFiltered: { type: "boolean" },
+      limit: { type: "integer", minimum: 1, maximum: most },
+      cursor: {
+        type: "string",
+        description: "The `next` value of the previous page.",
+      },
+    });
+    return asAgent(({ tools }) =>
+      Effect.sync(() => {
+        expect(
+          Object.fromEntries(
+            tools.map(({ name, inputSchema }) => [name, inputSchema]),
+          ),
+        ).toEqual({
+          list_calendars: { type: "object", additionalProperties: false },
+          read_events: {
+            type: "object",
+            properties: { from: when, to: when },
+            required: ["from", "to"],
+          },
+          list_reminders: {
+            type: "object",
+            properties: { from: when, to: when },
+          },
+          find_contact_names: {
+            type: "object",
+            properties: {
+              handles: {
+                type: "array",
+                items: { type: "string" },
+                minItems: 1,
+                maxItems: 50,
+              },
+            },
+            required: ["handles"],
+          },
+          list_conversations: { type: "object", properties: page(50) },
+          read_conversation: {
+            type: "object",
+            properties: { conversation: { type: "integer" }, ...page(200) },
+            required: ["conversation"],
+          },
+        });
+      }),
+    );
+  });
+
   const offered = (readers: ReadonlyArray<string>) =>
     asAgent(
       ({ tools }) => Effect.succeed(tools.map(({ name }) => name).join(" ")),
@@ -640,33 +695,46 @@ describe("each field of a reply", () => {
 describe("what an agent may ask", () => {
   test("nothing but what each tool takes, and the reader hears of nothing else", async () => {
     const asked = READERS.flatMap((reader) => fakeReader(reader, {}));
-    const missing = (name: string) =>
-      `The argument \`${name}\` is missing or not what the tool's input schema asks for.`;
     const between = (name: string, least: number, most: number) =>
-      `The argument \`${name}\` must be a whole number from ${least} to ${most}.`;
-    const handles =
-      "The argument `handles` must list 1 to 50 phone numbers and email addresses.";
+      `${name}: expected a number from ${least} to ${most}`;
+    const handles = (found: number) =>
+      `handles: expected 1 to 50 items, found ${found}`;
+    const people = (count: number) =>
+      Array.from({ length: count }, () => "+12025550101");
     await asAgent((agent) =>
       Effect.gen(function* () {
         for (const [tool, input, why] of [
-          ["read_events", {}, missing("from")],
-          ["read_events", { from: "2026-12-10" }, missing("to")],
-          ["read_events", { from: 7, to: "2026-12-10" }, missing("from")],
-          ["read_events", { from: null, to: "2026-12-10" }, missing("from")],
-          ["list_reminders", { to: false }, missing("to")],
-          ["find_contact_names", { handles: [] }, handles],
+          ["read_events", {}, "from: is missing\nto: is missing"],
+          ["read_events", { from: "2026-12-10" }, "to: is missing"],
+          ["read_events", { from: 7, to: "2026-12-10" }, "from: expected text"],
+          [
+            "read_events",
+            { from: null, to: "2026-12-10" },
+            "from: expected text",
+          ],
+          ["list_reminders", { to: false }, "to: expected text"],
+          ["find_contact_names", { handles: [] }, handles(0)],
+          ["find_contact_names", { handles: people(51) }, handles(51)],
           [
             "find_contact_names",
-            { handles: Array.from({ length: 51 }, () => "+12025550101") },
-            handles,
+            { handles: "1272" },
+            "handles: expected a list",
           ],
-          ["find_contact_names", { handles: "1272" }, missing("handles")],
+          [
+            "find_contact_names",
+            { handles: ["1272", null] },
+            "handles[1]: expected text",
+          ],
           ["list_conversations", { limit: 0 }, between("limit", 1, 50)],
           ["list_conversations", { limit: 51 }, between("limit", 1, 50)],
-          ["list_conversations", { limit: 2.5 }, between("limit", 1, 50)],
-          ["list_conversations", { limit: "2" }, missing("limit")],
-          ["list_conversations", { cursor: 2 }, missing("cursor")],
-          ["read_conversation", {}, missing("conversation")],
+          [
+            "list_conversations",
+            { limit: 2.5 },
+            "limit: expected a whole number",
+          ],
+          ["list_conversations", { limit: "2" }, "limit: expected a number"],
+          ["list_conversations", { cursor: 2 }, "cursor: expected text"],
+          ["read_conversation", {}, "conversation: is missing"],
           [
             "read_conversation",
             { conversation: 1, limit: 201 },
@@ -674,22 +742,69 @@ describe("what an agent may ask", () => {
           ],
           [
             "read_conversation",
-            { conversation: -1 },
+            { conversation: -1, limit: 0 },
+            `${between("conversation", 0, Number.MAX_SAFE_INTEGER)}\n${between("limit", 1, 200)}`,
+          ],
+          [
+            "read_conversation",
+            { conversation: Number.MAX_SAFE_INTEGER + 1 },
             between("conversation", 0, Number.MAX_SAFE_INTEGER),
           ],
           [
             "read_conversation",
             { conversation: 1, includeFiltered: "yes" },
-            missing("includeFiltered"),
+            "includeFiltered: expected true or false",
           ],
         ] as const) {
           expect(yield* agent.call(tool, input), JSON.stringify(input)).toEqual(
-            { failed: why },
+            {
+              failed: `The arguments are not what the tool's input schema asks for.\n${why}`,
+            },
           );
         }
       }),
     );
     expect(asked).toEqual([]);
+  });
+
+  test("as much as each limit allows", async () => {
+    const asked = [
+      names(),
+      fakeReader("messages", {
+        "/v1/conversations": example("conversations"),
+        "/v1/texts": example("texts"),
+      }),
+    ];
+    await asAgent(({ call: ask }) =>
+      Effect.gen(function* () {
+        yield* ask("find_contact_names", {
+          handles: Array.from({ length: 50 }, () => "+12025550101"),
+        });
+        for (const limit of [1, 50])
+          yield* ask("list_conversations", { limit });
+        for (const [conversation, limit] of [
+          [0, 1],
+          [Number.MAX_SAFE_INTEGER, 200],
+        ]) {
+          yield* ask("read_conversation", { conversation, limit });
+        }
+      }),
+    );
+    expect(asked[0]?.[0]?.split("handle=")).toHaveLength(51);
+    expect(asked[1]).toEqual([
+      "GET /v1/conversations?filtered=false&limit=1",
+      "GET /v1/conversations?filtered=false&limit=50",
+      "GET /v1/texts?filtered=false&limit=1&conversation=0",
+      "GET /v1/texts?filtered=false&limit=200&conversation=9007199254740991",
+    ]);
+  });
+
+  test("a key that no tool has, which changes nothing", async () => {
+    const asked = fakeReader("messages", {
+      "/v1/conversations": example("conversations"),
+    });
+    await call("list_conversations", { limit: 2, newer: "made up" });
+    expect(asked).toEqual(["GET /v1/conversations?filtered=false&limit=2"]);
   });
 
   test("null for what it leaves out", async () => {

@@ -14,28 +14,69 @@ priv const TEXT_OR_NULL: str = r#"{"type":["string","null"]}"#
 priv const YES_OR_NO: str = r#"{"type":"boolean"}"#
 priv const YES_NO_OR_NULL: str = r#"{"type":["boolean","null"]}"#
 priv const WHOLE: str = r#"{"type":"integer"}"#
-priv const WHEN: str = r#"{"type":"string","description":"A date such as 2026-12-10, or a time such as 2026-12-10T09:00. Without an offset it is in the Mac's time zone."}"#
-priv const CURSOR: str = r#"{"type":"string","description":"The `next` value of the previous page."}"#
+
+/// What an agent is told about arguments that several tools take. `ruled` would want it on each field.
+priv const WHEN: str = "A date such as 2026-12-10, or a time such as 2026-12-10T09:00. Without an offset it is in the Mac's time zone."
+priv const CURSOR: str = "The `next` value of the previous page."
+
+/// The arguments that the rules of `T` allow, as a JSON Schema.
+priv fn takes<T: std.JsonSchema>() -> str {
+    let schema = T.json_schema()
+    let .Object { keys, values } = schema else { return schema.encode() }
+    let whole = std.json.object()
+    for i in 0..keys.len() { whole.push(keys[i], if keys[i] == "properties" { told(values[i]) } else { values[i].clone() }) }
+    whole.finish().encode()
+}
+
+/// What an agent is told about each argument, where that isn't all that `ruled` says.
+priv fn told(properties: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = properties else { return properties.clone() }
+    let fields = std.json.object()
+    for i in 0..keys.len() {
+        let schema = without_null(values[i])
+        fields.push(keys[i], match keys[i] {
+            "from" | "to" | "since" => described(schema, WHEN)
+            "cursor" => described(schema, CURSOR)
+            // The agent takes this number from list_conversations, so nobody tells it the limits.
+            "conversation" => without_limits(schema)
+            _ => schema
+        })
+    }
+    fields.finish()
+}
+
+/// An argument that may be left out may also be null, which the agent isn't told.
+priv fn without_null(schema: std.json.Value) -> std.json.Value {
+    let .Some(either) = schema.get_view("anyOf") else { return schema.clone() }
+    let .Some(given) = either.at_view(0) else { return schema.clone() }
+    given.to_owned()
+}
+
+priv fn described(schema: std.json.Value, text: str) -> std.json.Value {
+    let .Object { keys, values } = schema else { return schema.clone() }
+    let out = std.json.object()
+    for i in 0..keys.len() { out.push(keys[i], values[i]) }
+    out.push("description", .Str { value: text.clone() })
+    out.finish()
+}
+
+priv fn without_limits(schema: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = schema else { return schema.clone() }
+    let out = std.json.object()
+    for i in 0..keys.len() { if keys[i] != "minimum" && keys[i] != "maximum" { out.push(keys[i], values[i]) } }
+    out.finish()
+}
 
 priv fn one_of(words: Vec<str>) -> str { "{\"type\":\"string\",\"enum\":${std.json.encode(words)}}" }
 
 priv fn list(item: str) -> str { "{\"type\":\"array\",\"items\":$item}" }
 
-priv fn whole_to(most: i64) -> str { "{\"type\":\"integer\",\"minimum\":1,\"maximum\":$most}" }
-
-/// An object with `fields`, of which it always has those that `required` names.
-priv fn object(fields: Vec<(str, str)>, required: Vec<str>) -> str {
-    let properties: Vec<str> = []
-    for (name, schema) in fields { properties.push("\"$name\":$schema") }
-    let always = if required.is_empty() { "" } else { ",\"required\":${std.json.encode(required)}" }
-    "{\"type\":\"object\",\"properties\":{${std.text.join(properties, ",")}}$always}"
-}
-
 /// What a tool returns, where no field is ever missing.
 priv fn returns(fields: Vec<(str, str)>) -> str {
     let names: Vec<str> = []
-    for (name, _) in fields { names.push(name.clone()) }
-    object(fields, names)
+    let properties: Vec<str> = []
+    for (name, schema) in fields { names.push(name.clone()); properties.push("\"$name\":$schema") }
+    "{\"type\":\"object\",\"properties\":{${std.text.join(properties, ",")}},\"required\":${std.json.encode(names)}}"
 }
 
 /// `input` and `output` are JSON Schemas.
@@ -74,7 +115,7 @@ pub fn Reader.tools(reader: Reader) -> Vec<mcp.Tool> fails { mcp.Error } {
             Tool {
                 name: "read_events", title: "Read events"
                 description: "Read the calendar events from `from` to `to`, at most 64 days. `to` may be the same date as `from` for one day. Returns title, time, calendar and location of each, not its notes, guests or links. An all-day event has dates, of which `end` is its last day. Invitations the user declined are included."
-                input: object([("from", WHEN), ("to", WHEN)], ["from", "to"])
+                input: takes<ReadEvents>()
                 output: returns([("from", TEXT), ("to", TEXT), ("events", list(returns([
                     ("id", TEXT), ("calendarId", TEXT_OR_NULL), ("calendar", TEXT), ("title", TEXT), ("start", TEXT), ("end", TEXT), ("allDay", YES_OR_NO)
                     ("timeZone", TEXT_OR_NULL), ("status", one_of(["confirmed", "tentative"])), ("busy", YES_OR_NO), ("location", TEXT_OR_NULL)
@@ -85,7 +126,7 @@ pub fn Reader.tools(reader: Reader) -> Vec<mcp.Tool> fails { mcp.Error } {
             Tool {
                 name: "list_reminders", title: "List open reminders"
                 description: "List the reminders that are not completed. Without `from` and `to` it returns all of them, those without a due date last. With either one it returns only those due in that time. For overdue reminders give only `to`."
-                input: object([("from", WHEN), ("to", WHEN)], [])
+                input: takes<ListReminders>()
                 output: returns([("reminders", list(returns([
                     ("id", TEXT), ("list", TEXT), ("title", TEXT), ("due", TEXT_OR_NULL), ("allDay", YES_OR_NO), ("priority", one_of(["none", "high", "medium", "low"])), ("notes", TEXT_OR_NULL)
                 ])))])
@@ -95,7 +136,7 @@ pub fn Reader.tools(reader: Reader) -> Vec<mcp.Tool> fails { mcp.Error } {
             Tool {
                 name: "find_contact_names", title: "Find contact names"
                 description: "Find the name in Contacts for each phone number (with + and country code) or email address. It cannot search by name or list contacts. $NO_NAME"
-                input: object([("handles", "{\"type\":\"array\",\"items\":$TEXT,\"minItems\":1,\"maxItems\":$MOST_HANDLES}")], ["handles"])
+                input: takes<FindContactNames>()
                 output: returns([("names", list(name()))])
             }.offer()?
         ]
@@ -103,7 +144,7 @@ pub fn Reader.tools(reader: Reader) -> Vec<mcp.Tool> fails { mcp.Error } {
             Tool {
                 name: "list_conversations", title: "List conversations"
                 description: "List the conversations in Messages, the one with the newest text first, without their texts. Unknown senders, junk and blocked people are left out unless `includeFiltered` is true. `textsWithoutDate` counts texts in all these conversations that are left out, because Messages stored no date for them."
-                input: object([("since", WHEN), ("includeFiltered", YES_OR_NO), ("limit", whole_to(MOST_CONVERSATIONS)), ("cursor", CURSOR)], [])
+                input: takes<ListConversations>()
                 output: returns([("conversations", list(returns([
                     ("id", WHOLE), ("isGroup", YES_OR_NO), ("list", one_of(["main", "unknownSenders", "junk", "other"])), ("blocked", YES_OR_NO), ("groupName", TEXT_OR_NULL)
                     ("service", sent()), ("lastTextAt", TEXT), ("unreadCount", WHOLE), ("participants", list(name()))
@@ -112,7 +153,7 @@ pub fn Reader.tools(reader: Reader) -> Vec<mcp.Tool> fails { mcp.Error } {
             Tool {
                 name: "read_conversation", title: "Read a conversation"
                 description: "Read the texts of one conversation, newest first. `conversation` is an id from list_conversations. One with an unknown sender, junk or a blocked person is refused unless `includeFiltered` is true. A text that looks like it holds a login code comes without its text and with `textStatus` codeRemoved. Attachments come as name and type only. `textsWithoutDate` counts texts of this conversation that are left out, because Messages stored no date for them."
-                input: object([("conversation", WHOLE), ("since", WHEN), ("includeFiltered", YES_OR_NO), ("limit", whole_to(MOST_TEXTS)), ("cursor", CURSOR)], ["conversation"])
+                input: takes<ReadConversation>()
                 output: returns([("conversation", WHOLE), ("texts", list(returns([
                     ("id", WHOLE), ("sentAt", TEXT), ("fromMe", YES_OR_NO), ("sender", TEXT_OR_NULL), ("service", sent()), ("isRead", YES_NO_OR_NULL), ("text", TEXT_OR_NULL)
                     ("textStatus", one_of(["text", "codeRemoved", "unreadable"])), ("truncated", YES_OR_NO)
