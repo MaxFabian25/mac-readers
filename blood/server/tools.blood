@@ -42,7 +42,7 @@ priv struct ReadConversation {
     cursor: Option<str>
 }
 
-/// The arguments of a call, or every mistake in them.
+/// The arguments of a call, or up to 100 mistakes in them. Dates are read later, one at a time.
 priv fn arguments<T: ruled.Rules>(given: str) -> T fails { Unread } {
     ruled.decode<T>(given) catch { wrong => fail Unread { why: "The arguments are not what the tool's input schema asks for.\n${wrong.format()}" } }
 }

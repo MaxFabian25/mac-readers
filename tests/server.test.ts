@@ -694,7 +694,7 @@ describe("each field of a reply", () => {
 
 describe("what an agent may ask", () => {
   test("nothing but what each tool takes, and the reader hears of nothing else", async () => {
-    const asked = READERS.flatMap((reader) => fakeReader(reader, {}));
+    const asked = READERS.map((reader) => fakeReader(reader, {}));
     const between = (name: string, least: number, most: number) =>
       `${name}: expected a number from ${least} to ${most}`;
     const handles = (found: number) =>
@@ -764,7 +764,7 @@ describe("what an agent may ask", () => {
         }
       }),
     );
-    expect(asked).toEqual([]);
+    expect(asked.flat()).toEqual([]);
   });
 
   test("as much as each limit allows", async () => {
