@@ -47,6 +47,6 @@ bun run format
 
 Read `node_modules/effect/AGENTS.md` before you edit Effect code.
 
-## Goal
+## Design principles
 
-[GOALS.md](GOALS.md) has the aim of this project. Where you have the command `agent ops goals`, read what it prints before you choose between two ways or propose new work.
+Where you have the command `agent ops goals`, read the design principles that it prints before you choose between two ways or propose new work.
