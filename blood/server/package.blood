@@ -4,6 +4,7 @@ Package {
     caps: []
     deps: [
         Dep { name: "mcp", source: .Blood }
+        Dep { name: "ruled", source: .Git { url: "https://github.com/MaxFabian25/blood-ruled.git", tag: "v0.1.0", path: "ruled" } }
         Dep { name: "service", allow_ffi: true }
     ]
     ffi: Ffi {
