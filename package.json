@@ -20,14 +20,14 @@
     "format": "bun fmt"
   },
   "dependencies": {
-    "@effect/platform-bun": "4.2.2",
-    "effect": "4.2.2"
+    "@effect/platform-bun": "4.2.3",
+    "effect": "4.2.3"
   },
   "devDependencies": {
     "@effect/tsgo": "0.79.0",
     "@oxlint/plugins": "1.98.0",
     "@types/bun": "1.5.0",
-    "effect-config": "github:MaxFabian25/effect-config#044d3e5b46dcddec42d318077011a8c236bbcebd",
+    "effect-config": "github:MaxFabian25/effect-config#c9092d2db5167a1315ac89b92ba1384397ce2fdc",
     "oxlint": "1.98.0",
     "oxlint-tsgolint": "7.1.2000",
     "typescript": "7.1.2"
