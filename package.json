@@ -27,7 +27,7 @@
     "@effect/tsgo": "0.79.0",
     "@oxlint/plugins": "1.98.0",
     "@types/bun": "1.5.0",
-    "effect-config": "github:MaxFabian25/effect-config#28dacc2b1010bea0593529f72f8766b656d4d2bb",
+    "effect-config": "github:MaxFabian25/effect-config#43f1530eb336010e312481e6a74de3c20b138bd0",
     "oxlint": "1.98.0",
     "oxlint-tsgolint": "7.1.2000",
     "typescript": "7.1.2"
